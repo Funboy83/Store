@@ -40,6 +40,7 @@ export const columns: ColumnDef<ProductHistory>[] = [
           switch (status) {
             case 'Sold': return 'default';
             case 'Returned': return 'outline';
+            case 'Received': return 'outline';
             case 'Voided': return 'destructive';
             case 'Deleted': return 'secondary';
             default: return 'secondary';

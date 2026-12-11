@@ -28,12 +28,62 @@ export type Product = {
   condition: string;
   status: 'Available' | 'Sold' | 'Deleted';
   customFields?: Record<string, string>; // Flexible key-value pairs for unique attributes
+  // Set when the phone came in on a purchase receipt
+  catalogId?: string;
+  cost?: number;
+  supplierId?: string;
+  supplierName?: string;
+  receiptId?: string;
+  receiptNumber?: string;
   createdAt: string; 
   updatedAt: string;
 };
 
+/** A phone model in the catalog (no IMEI). Stock units are created from it on purchase receipts. */
+export type CatalogProduct = {
+  id: string;
+  brand: string;
+  model: string;
+  storage: string;
+  color: string;
+  carrier: string;
+  price: number; // default sale price
+  cost?: number; // default purchase cost
+  warrantyMonths?: number;
+  notes?: string;
+  active: boolean;
+  inStock?: number; // computed: units with status Available
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type PhoneReceiptLine = {
+  catalogId: string;
+  productName: string; // e.g. "Apple iPhone 15 128GB Black"
+  imeis: string[];
+  unitCost: number;
+  price: number; // sale price given to each unit
+  grade: string;
+  condition: string;
+  battery: number;
+};
+
+export type PhoneReceipt = {
+  id: string;
+  receiptNumber: string; // e.g. PN-1001
+  supplierId?: string;
+  supplierName: string;
+  date: string; // yyyy-MM-dd
+  reference?: string; // supplier's invoice number
+  notes?: string;
+  lines: PhoneReceiptLine[];
+  totalQuantity: number;
+  totalCost: number;
+  createdAt: string;
+};
+
 export type ProductHistory = Product & {
-  status: 'Sold' | 'Deleted' | 'Voided' | 'Returned';
+  status: 'Sold' | 'Deleted' | 'Voided' | 'Returned' | 'Received';
   amount: number;
   movedAt: any;
   customerId?: string;

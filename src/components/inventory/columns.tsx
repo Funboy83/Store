@@ -137,6 +137,28 @@ export const columns: ColumnDef<Product>[] = [
         )
     }
   },
+  {
+    accessorKey: "cost",
+    header: "Cost",
+    cell: ({ row }) => {
+      const cost = row.original.cost
+      return cost === undefined || cost === null ? <span className="text-muted-foreground">—</span> : `$${Number(cost).toFixed(2)}`
+    }
+  },
+  {
+    accessorKey: "supplierName",
+    header: "Supplier",
+    cell: ({ row }) => {
+      const p = row.original
+      if (!p.supplierName) return <span className="text-muted-foreground">—</span>
+      return (
+        <div>
+          <div>{p.supplierName}</div>
+          {p.receiptNumber && <div className="text-xs text-muted-foreground">{p.receiptNumber}</div>}
+        </div>
+      )
+    }
+  },
    {
     accessorKey: "status",
     header: "Status",

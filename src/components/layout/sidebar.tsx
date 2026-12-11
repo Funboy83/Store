@@ -68,6 +68,11 @@ const inventorySubItems = [
     label: 'Manage Phones',
   },
   {
+    href: '/dashboard/catalog',
+    icon: FolderOpen,
+    label: 'Phone Catalog',
+  },
+  {
     href: '/dashboard/parts',
     icon: Package,
     label: 'Manage Parts',

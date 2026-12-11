@@ -1,9 +1,11 @@
 import Link from 'next/link';
 import { getInventory } from '@/lib/actions/inventory';
 import { Button } from '@/components/ui/button';
-import { PlusCircle, History } from 'lucide-react';
+import { PackagePlus, History, ClipboardList, BookOpen } from 'lucide-react';
 import { DataTable } from '@/components/inventory/data-table';
 import { columns } from '@/components/inventory/columns';
+
+export const dynamic = 'force-dynamic';
 
 export default async function InventoryPage() {
   const inventory = await getInventory();
@@ -19,10 +21,22 @@ export default async function InventoryPage() {
               History
             </Button>
           </Link>
-          <Link href="/dashboard/inventory/add" passHref>
+          <Link href="/dashboard/catalog" passHref>
+            <Button variant="outline">
+              <BookOpen className="mr-2 h-4 w-4" />
+              Catalog
+            </Button>
+          </Link>
+          <Link href="/dashboard/inventory/receipts" passHref>
+            <Button variant="outline">
+              <ClipboardList className="mr-2 h-4 w-4" />
+              Receipts
+            </Button>
+          </Link>
+          <Link href="/dashboard/inventory/receive" passHref>
             <Button>
-              <PlusCircle className="mr-2 h-4 w-4" />
-              Add Product
+              <PackagePlus className="mr-2 h-4 w-4" />
+              Receive phones
             </Button>
           </Link>
         </div>
