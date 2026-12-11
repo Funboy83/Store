@@ -7,6 +7,7 @@ import { db, isConfigured } from '@/lib/firebase';
 import { collection, doc, runTransaction, serverTimestamp, getDoc, increment, query, where, getDocs } from 'firebase/firestore';
 import type { Invoice, InvoiceDetail, InvoiceItem, Customer, CreditNote, Product } from '@/lib/types';
 import { _createInvoiceWithItems, getLatestInvoiceNumber } from './invoice';
+import { imeiFromInvoiceItem } from '../imei';
 import { _createPaymentWithinTransaction } from './payment';
 import { getLatestCreditNoteNumber } from './credit-note';
 
@@ -55,6 +56,31 @@ export async function processRefundExchange(payload: ProcessRefundExchangePayloa
             // Read customer document
             const customerDoc = await transaction.get(customerRef);
 
+            // Read the phones being returned and the phones given in exchange
+            const returnedPhones = returnedItems.filter(item => !item.isCustom && item.inventoryId);
+            const exchangePhones = exchangeItems.filter(item => !item.isCustom && (item.inventoryId || item.id));
+            const returnedSnaps = await Promise.all(
+                returnedPhones.map(item => transaction.get(doc(dataDocRef, `${INVENTORY_COLLECTION}/${item.inventoryId}`)))
+            );
+            const exchangeSnaps = await Promise.all(
+                exchangePhones.map(item => transaction.get(doc(dataDocRef, `${INVENTORY_COLLECTION}/${item.inventoryId || item.id}`)))
+            );
+            const returnedProducts = new Map<string, Product>();
+            returnedSnaps.forEach(snap => {
+                if (snap.exists()) returnedProducts.set(snap.id, { id: snap.id, ...snap.data() } as Product);
+            });
+            const exchangeProducts: Product[] = exchangeSnaps.map((snap, i) => {
+                const item = exchangePhones[i];
+                if (!snap.exists()) {
+                    throw new Error(`${item.productName} is not in inventory.`);
+                }
+                const product = { id: snap.id, ...snap.data() } as Product;
+                if (product.status !== 'Available') {
+                    throw new Error(`${item.productName} (${product.imei}) is already ${product.status.toLowerCase()} and can't be given in exchange.`);
+                }
+                return product;
+            });
+
             // === NOW ALL WRITES ===
             // 1. Create the Credit Note with custom number
             const creditNoteRef = doc(collection(dataDocRef, CREDIT_NOTES_COLLECTION));
@@ -87,21 +113,18 @@ export async function processRefundExchange(payload: ProcessRefundExchangePayloa
                         updatedAt: serverTimestamp()
                     });
                     
-                    // Create audit history record for the return
+                    // Create audit history record for the return, with the phone's real details
+                    const product = returnedProducts.get(item.inventoryId);
+                    const { createdAt: _c, updatedAt: _u, ...productDetails } = (product || {}) as any;
                     const returnHistoryRef = doc(collection(dataDocRef, INVENTORY_HISTORY_COLLECTION));
                     transaction.set(returnHistoryRef, {
-                        id: item.inventoryId,
-                        imei: item.description?.split(' - ')[0] || 'N/A',
                         brand: item.productName.split(' ')[0] || 'Unknown',
                         model: item.productName.split(' ').slice(1).join(' ') || 'Unknown',
                         price: item.unitPrice,
-                        storage: 'N/A', // Would need to fetch from original inventory if needed
-                        grade: 'N/A',   // Would need to fetch from original inventory if needed
-                        color: 'N/A',   // Would need to fetch from original inventory if needed
-                        carrier: 'N/A', // Would need to fetch from original inventory if needed
-                        battery: 0,     // Would need to fetch from original inventory if needed
                         date: new Date().toISOString().split('T')[0],
-                        condition: 'N/A', // Would need to fetch from original inventory if needed
+                        ...productDetails,
+                        id: item.inventoryId,
+                        imei: product?.imei || imeiFromInvoiceItem(item) || 'N/A',
                         status: 'Returned' as const,
                         amount: -item.total, // Negative amount indicates return
                         movedAt: serverTimestamp(),
@@ -148,10 +171,33 @@ export async function processRefundExchange(payload: ProcessRefundExchangePayloa
                 // Create invoice items
                 for (const item of exchangeItems) {
                     const itemRef = doc(collection(newInvoiceRef, 'items'));
+                    const product = item.isCustom ? undefined : exchangeProducts.find(p => p.id === (item.inventoryId || item.id));
                     transaction.set(itemRef, {
                         ...item,
+                        ...(product ? { inventoryId: product.id, imei: product.imei } : {}),
                         invoiceId: newInvoiceRef.id,
                         createdAt: serverTimestamp()
+                    });
+                }
+
+                // Mark the exchanged phones as sold, with a history record for each
+                for (const product of exchangeProducts) {
+                    const item = exchangePhones.find(i => (i.inventoryId || i.id) === product.id)!;
+                    transaction.update(doc(dataDocRef, `${INVENTORY_COLLECTION}/${product.id}`), {
+                        status: 'Sold',
+                        updatedAt: serverTimestamp()
+                    });
+                    const { createdAt: _c, updatedAt: _u, ...productDetails } = product as any;
+                    transaction.set(doc(collection(dataDocRef, INVENTORY_HISTORY_COLLECTION)), {
+                        ...productDetails,
+                        id: product.id,
+                        imei: product.imei,
+                        status: 'Sold' as const,
+                        amount: item.total,
+                        movedAt: serverTimestamp(),
+                        customerId: customer.id,
+                        customerName: originalInvoice.customer?.name || customer.name,
+                        invoiceId: newInvoiceRef.id,
                     });
                 }
                 

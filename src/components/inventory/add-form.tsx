@@ -25,6 +25,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover';
 import { Calendar } from '../ui/calendar';
 import { format } from 'date-fns';
 import { cn } from '@/lib/utils';
+import { normalizeImei, isValidImeiOrSerial } from '@/lib/imei';
 
 function SubmitButton({ disabled }: { disabled: boolean }) {
     const { pending } = useFormStatus();
@@ -44,7 +45,7 @@ export function AddInventoryForm() {
 
     const debouncedCheck = useCallback(
       debounce(async (currentImei: string) => {
-        if (currentImei.length < 15) {
+        if (!isValidImeiOrSerial(currentImei)) {
           setIsImeiDuplicate(null);
           setIsImeiChecking(false);
           return;
@@ -79,7 +80,7 @@ export function AddInventoryForm() {
     }, [state, router, toast]);
 
     const handleImeiChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-      const newImei = e.target.value.replace(/[^0-9]/g, '').slice(0, 15);
+      const newImei = normalizeImei(e.target.value).replace(/[^A-Z0-9]/g, '').slice(0, 25);
       setImei(newImei);
     };
 
@@ -93,7 +94,7 @@ export function AddInventoryForm() {
                 </CardHeader>
                 <CardContent className="grid gap-6">
                     <div className="space-y-2">
-                        <Label htmlFor="imei">IMEI</Label>
+                        <Label htmlFor="imei">IMEI / Serial</Label>
                         <div className="relative">
                             <Input 
                                 id="imei" 
@@ -101,16 +102,16 @@ export function AddInventoryForm() {
                                 placeholder="e.g. 123456789012345" 
                                 value={imei}
                                 onChange={handleImeiChange}
-                                maxLength={15}
+                                maxLength={25}
                             />
                             <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none">
                                 {isImeiChecking && <Loader className="h-5 w-5 text-gray-400 animate-spin" />}
-                                {isImeiDuplicate === false && imei.length === 15 && <CheckCircle className="h-5 w-5 text-green-500" />}
+                                {isImeiDuplicate === false && isValidImeiOrSerial(imei) && <CheckCircle className="h-5 w-5 text-green-500" />}
                                 {isImeiDuplicate === true && <XCircle className="h-5 w-5 text-destructive" />}
                             </div>
                         </div>
                         {state.errors?.imei && <p className="text-sm text-destructive">{state.errors.imei}</p>}
-                        {isImeiDuplicate && <p className="text-sm text-destructive">This IMEI already exists in the inventory.</p>}
+                        {isImeiDuplicate && <p className="text-sm text-destructive">This IMEI/serial is already in stock.</p>}
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -208,7 +209,7 @@ export function AddInventoryForm() {
                     </div>
                 </CardContent>
                 <CardFooter className="flex justify-end">
-                    <SubmitButton disabled={!!isImeiDuplicate || imei.length !== 15} />
+                    <SubmitButton disabled={!!isImeiDuplicate || !isValidImeiOrSerial(imei)} />
                 </CardFooter>
             </Card>
         </form>

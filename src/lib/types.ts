@@ -66,6 +66,7 @@ export type InvoiceItem = {
   total: number;
   isCustom?: boolean;
   inventoryId?: string; // Link back to the original inventory item
+  imei?: string; // IMEI or serial number of the exact unit sold (phones only)
 };
 
 export type Invoice = {

@@ -11,6 +11,7 @@ import { summarizeInvoice } from '@/ai/flows/invoice-summary';
 import type { Invoice, InvoiceItem, Product, Customer, InvoiceDetail, InvoiceHistory, EditHistoryEntry, Payment, TenderDetail, ProductHistory } from '@/lib/types';
 import { getInventory } from './inventory';
 import { _createPaymentWithinTransaction } from './payment';
+import { imeiFromInvoiceItem } from '../imei';
 
 const InvoiceSummarySchema = z.object({
   items: z.array(z.object({
@@ -262,13 +263,37 @@ export async function _createInvoiceWithItems(
   const finalInvoiceData = { ...invoiceData, createdAt: serverTimestamp() };
   batch.set(invoiceRef, finalInvoiceData);
 
+  // Read every phone on the invoice first, and refuse to sell one that is not in stock.
+  const phoneItems = items.filter(item => !item.isCustom && item.id);
+  const phoneSnaps = await Promise.all(
+    phoneItems.map(item => getDoc(doc(dataDocRef, `${INVENTORY_COLLECTION}/${item.id}`)))
+  );
+  const products = new Map<string, Product>();
+  phoneSnaps.forEach((snap, i) => {
+    const item = phoneItems[i];
+    const label = imeiFromInvoiceItem(item) || item.productName;
+    if (!snap.exists()) {
+      throw new Error(`${label} is not in inventory.`);
+    }
+    const product = { id: snap.id, ...snap.data() } as Product;
+    if (product.status !== 'Available') {
+      throw new Error(`${item.productName} (${product.imei}) is already ${product.status.toLowerCase()} and can't be sold again.`);
+    }
+    products.set(item.id, product);
+  });
+
   // Handle inventory updates and history for sold items
   for (const item of items) {
+    const product = item.isCustom ? undefined : products.get(item.id);
     const itemRef = doc(collection(invoiceRef, 'invoice_items'));
-    batch.set(itemRef, { ...item, inventoryId: item.isCustom ? null : item.id });
+    batch.set(itemRef, {
+      ...item,
+      inventoryId: product ? product.id : null,
+      ...(product ? { imei: product.imei } : {}),
+    });
 
-    if (!item.isCustom && item.id) {
-      const inventoryItemRef = doc(dataDocRef, `${INVENTORY_COLLECTION}/${item.id}`);
+    if (product) {
+      const inventoryItemRef = doc(dataDocRef, `${INVENTORY_COLLECTION}/${product.id}`);
       
       // Update inventory item status to 'Sold' instead of deleting it
       batch.update(inventoryItemRef, {
@@ -276,12 +301,13 @@ export async function _createInvoiceWithItems(
         updatedAt: serverTimestamp()
       });
       
-      // Still create history record for tracking
+      // History record keeps the full phone details at the time of sale
+      const { createdAt: _c, updatedAt: _u, ...productDetails } = product as any;
       const productHistoryRef = doc(collection(dataDocRef, INVENTORY_HISTORY_COLLECTION));
       batch.set(productHistoryRef, {
-        ...item, // This is a simplification.
-        id: item.id,
-        imei: item.description?.split(' - ')[0] || 'N/A', // Assuming description has IMEI
+        ...productDetails,
+        id: product.id,
+        imei: product.imei,
         status: 'Sold' as const,
         amount: item.total,
         movedAt: serverTimestamp(),

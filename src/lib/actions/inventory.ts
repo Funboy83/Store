@@ -7,9 +7,13 @@ import { db, isConfigured } from '@/lib/firebase';
 import { collection, getDocs, addDoc, doc, updateDoc, deleteDoc, writeBatch, serverTimestamp, query, where, getDoc, limit } from 'firebase/firestore';
 import type { Product } from '@/lib/types';
 import { MOCK_PRODUCTS } from '../mock-data';
+import { normalizeImei, IMEI_OR_SERIAL_PATTERN } from '../imei';
 
 const ProductSchema = z.object({
-  imei: z.string().min(15, 'IMEI must be at least 15 characters').max(15, 'IMEI must be 15 characters'),
+  imei: z
+    .string()
+    .transform(normalizeImei)
+    .pipe(z.string().regex(IMEI_OR_SERIAL_PATTERN, 'Enter a 15-digit IMEI or a 6-25 character serial number (letters and digits only)')),
   brand: z.string().min(2, 'Brand must be at least 2 characters'),
   model: z.string().min(2, 'Model must be at least 2 characters'),
   storage: z.string().min(2, 'Storage is required'),
@@ -26,22 +30,21 @@ const DATA_PATH = 'app-data/cellsmart-data';
 const INVENTORY_COLLECTION = 'inventory';
 const INVENTORY_HISTORY_COLLECTION = 'inventory_history';
 
-export async function checkImeiExists(imei: string): Promise<boolean> {
-  if (!isConfigured || imei.length !== 15) {
+/**
+ * True when this IMEI/serial is already in stock (status Available).
+ * A phone that was sold or deleted can be added again, e.g. when the store buys it back.
+ */
+export async function checkImeiExists(rawImei: string): Promise<boolean> {
+  const imei = normalizeImei(rawImei);
+  if (!isConfigured || !IMEI_OR_SERIAL_PATTERN.test(imei)) {
     return false;
   }
   try {
-    console.log('🔍 Checking IMEI exists in path:', DATA_PATH, 'IMEI:', imei);
     const dataDocRef = doc(db, DATA_PATH);
     const inventoryCollectionRef = collection(dataDocRef, INVENTORY_COLLECTION);
-    const q = query(inventoryCollectionRef, where('imei', '==', imei), limit(1));
+    const q = query(inventoryCollectionRef, where('imei', '==', imei));
     const snapshot = await getDocs(q);
-    const exists = !snapshot.empty;
-    console.log('📱 IMEI check result:', exists ? 'EXISTS' : 'NOT FOUND');
-    if (exists) {
-      console.log('📦 Found item:', snapshot.docs[0].data());
-    }
-    return exists;
+    return snapshot.docs.some(d => d.data().status === 'Available');
   } catch (error) {
     console.error('Error checking IMEI:', error);
     return false; // Fail safe, assume not a duplicate on error
@@ -96,7 +99,7 @@ export async function addProduct(prevState: any, formData: FormData) {
   const { imei } = validatedFields.data;
   const imeiExists = await checkImeiExists(imei);
   if (imeiExists) {
-    return { errors: { imei: ['This IMEI already exists in the inventory.'] } };
+    return { errors: { imei: ['This IMEI/serial is already in stock.'] } };
   }
 
 
