@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { getInventory } from '@/lib/actions/inventory';
 import { Button } from '@/components/ui/button';
-import { PackagePlus, History, ClipboardList, BookOpen, Search } from 'lucide-react';
+import { PackagePlus, History, ClipboardList, BookOpen, Search, ScanLine } from 'lucide-react';
 import { DataTable } from '@/components/inventory/data-table';
 import { columns } from '@/components/inventory/columns';
 
@@ -34,6 +34,12 @@ export default async function InventoryPage() {
             <Button variant="outline">
               <BookOpen className="mr-2 h-4 w-4" />
               Catalog
+            </Button>
+          </Link>
+          <Link href="/dashboard/inventory/stock-count" passHref>
+            <Button variant="outline">
+              <ScanLine className="mr-2 h-4 w-4" />
+              Stock count
             </Button>
           </Link>
           <Link href="/dashboard/inventory/receipts" passHref>
