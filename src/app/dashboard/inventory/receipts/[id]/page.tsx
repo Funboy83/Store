@@ -40,7 +40,11 @@ export default async function PhoneReceiptPage({ params }: { params: Promise<{ i
             </CardDescription>
           </CardHeader>
           <CardContent className="flex flex-wrap gap-2">
-            {line.imeis.map(imei => <Badge key={imei} variant="secondary" className="font-mono">{imei}</Badge>)}
+            {line.imeis.map(imei => (
+              <Link key={imei} href={`/dashboard/inventory/lookup?imei=${encodeURIComponent(imei)}`}>
+                <Badge variant="secondary" className="font-mono hover:underline">{imei}</Badge>
+              </Link>
+            ))}
           </CardContent>
         </Card>
       ))}

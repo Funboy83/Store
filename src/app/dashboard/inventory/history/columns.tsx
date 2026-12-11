@@ -2,6 +2,7 @@
 "use client"
 
 import { ColumnDef } from "@tanstack/react-table"
+import Link from "next/link"
 import { Badge } from "@/components/ui/badge"
 import { ProductHistory } from "@/lib/types"
 
@@ -17,6 +18,11 @@ export const columns: ColumnDef<ProductHistory>[] = [
   {
     accessorKey: "imei",
     header: "IMEI",
+    cell: ({ row }) => {
+      const imei = row.getValue("imei") as string
+      if (!imei || imei === 'N/A') return <span>{imei}</span>
+      return <Link href={`/dashboard/inventory/lookup?imei=${encodeURIComponent(imei)}`} className="font-mono underline">{imei}</Link>
+    },
   },
   {
     accessorKey: "model",
