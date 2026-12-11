@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { lookupImei, type ImeiEvent } from '@/lib/actions/imei-lookup';
+import { warrantyState, daysLeft } from '@/lib/warranty-utils';
 
 export const dynamic = 'force-dynamic';
 
@@ -64,6 +65,31 @@ export default async function ImeiLookupPage({ searchParams }: { searchParams: P
             {result!.units.length > 1 && (
               <div className="sm:col-span-3 text-muted-foreground">This IMEI has come into stock {result!.units.length} times (bought back or traded in).</div>
             )}
+          </CardContent>
+        </Card>
+      )}
+
+      {result && result.warranties.length > 0 && (
+        <Card>
+          <CardHeader><CardTitle>Warranty</CardTitle></CardHeader>
+          <CardContent className="space-y-2 text-sm">
+            {result.warranties.map(w => {
+              const state = warrantyState(w);
+              return (
+                <div key={w.id} className="flex flex-wrap items-center justify-between gap-2 border-b pb-2 last:border-0">
+                  <div>
+                    <Badge variant={state === 'Active' ? 'default' : state === 'Void' ? 'destructive' : 'secondary'}>{state}</Badge>{' '}
+                    {w.months} months, {w.startDate} to {w.endDate}
+                    {(state === 'Active' || state === 'Expiring soon') && <span className="text-muted-foreground"> ({daysLeft(w.endDate)} days left)</span>}
+                    {w.voidReason && <span className="text-muted-foreground"> · {w.voidReason}</span>}
+                  </div>
+                  <div className="text-muted-foreground">
+                    {w.customerName}{w.customerPhone ? ` · ${w.customerPhone}` : ''}
+                    {w.invoiceId && <> · <Link className="underline" href={`/dashboard/invoices/${w.invoiceId}`}>{w.invoiceNumber || 'invoice'}</Link></>}
+                  </div>
+                </div>
+              );
+            })}
           </CardContent>
         </Card>
       )}

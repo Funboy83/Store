@@ -4,7 +4,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useState } from 'react';
-import { Boxes, LayoutGrid, BarChart3, Users, Settings, Landmark, ArrowLeftRight, Wrench, Smartphone, ChevronDown, ChevronRight, Package, Truck, FolderOpen } from 'lucide-react';
+import { Boxes, LayoutGrid, BarChart3, Users, Settings, Landmark, ArrowLeftRight, Wrench, Smartphone, ChevronDown, ChevronRight, Package, Truck, FolderOpen, ShieldCheck } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Logo } from '../logo';
 
@@ -48,6 +48,11 @@ const mainNavItems = [
     href: '/dashboard/finance',
     icon: Landmark,
     label: 'Finance',
+  },
+  {
+    href: '/dashboard/warranties',
+    icon: ShieldCheck,
+    label: 'Warranties',
   },
   {
     href: '/dashboard/refund-exchange',

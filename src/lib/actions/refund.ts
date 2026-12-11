@@ -8,6 +8,7 @@ import { collection, doc, runTransaction, serverTimestamp, getDoc, increment, qu
 import type { Invoice, InvoiceDetail, InvoiceItem, Customer, CreditNote, Product } from '@/lib/types';
 import { _createInvoiceWithItems, getLatestInvoiceNumber } from './invoice';
 import { imeiFromInvoiceItem } from '../imei';
+import { addMonths, todayIso } from '../warranty-utils';
 import { _createPaymentWithinTransaction } from './payment';
 import { getLatestCreditNoteNumber } from './credit-note';
 
@@ -18,6 +19,8 @@ const CREDIT_NOTES_COLLECTION = 'credit_notes';
 const PAYMENTS_COLLECTION = 'payments';
 const INVENTORY_COLLECTION = 'inventory';
 const INVENTORY_HISTORY_COLLECTION = 'inventory_history';
+const CATALOG_COLLECTION = 'phone_catalog';
+const WARRANTIES_COLLECTION = 'warranties';
 
 interface ProcessRefundExchangePayload {
     originalInvoice: InvoiceDetail;
@@ -48,6 +51,12 @@ export async function processRefundExchange(payload: ProcessRefundExchangePayloa
         const dataDocRef = doc(db, DATA_PATH);
         let restoredCount = 0;
         
+        // Warranty tickets of the original sale, so returned phones' warranties can be voided
+        const originalWarranties = await getDocs(query(
+            collection(dataDocRef, WARRANTIES_COLLECTION),
+            where('invoiceId', '==', originalInvoice.id)
+        ));
+
         await runTransaction(db, async (transaction) => {
             const originalInvoiceRef = doc(dataDocRef, `${INVOICES_COLLECTION}/${originalInvoice.id}`);
             const customerRef = doc(dataDocRef, `${CUSTOMERS_COLLECTION}/${customer.id}`);
@@ -79,6 +88,14 @@ export async function processRefundExchange(payload: ProcessRefundExchangePayloa
                     throw new Error(`${item.productName} (${product.imei}) is already ${product.status.toLowerCase()} and can't be given in exchange.`);
                 }
                 return product;
+            });
+            const exchangeCatalogIds = [...new Set(exchangeProducts.map(p => p.catalogId).filter(Boolean) as string[])];
+            const exchangeCatalogSnaps = await Promise.all(
+                exchangeCatalogIds.map(id => transaction.get(doc(dataDocRef, `${CATALOG_COLLECTION}/${id}`)))
+            );
+            const warrantyMonths = new Map<string, number>();
+            exchangeCatalogSnaps.forEach(snap => {
+                if (snap.exists()) warrantyMonths.set(snap.id, Number(snap.data().warrantyMonths) || 0);
             });
 
             // === NOW ALL WRITES ===
@@ -136,6 +153,11 @@ export async function processRefundExchange(payload: ProcessRefundExchangePayloa
                         updatedAt: serverTimestamp(),
                     });
                     
+                    // Void this phone's warranty from the original sale
+                    originalWarranties.docs
+                        .filter(w => w.data().inventoryId === item.inventoryId && w.data().status !== 'void')
+                        .forEach(w => transaction.update(w.ref, { status: 'void', voidReason: 'Returned' }));
+
                     restoredCount++;
                     console.log(`Restored inventory item ${item.inventoryId} (${item.productName}) back to Available status with audit trail`);
                 }
@@ -199,6 +221,28 @@ export async function processRefundExchange(payload: ProcessRefundExchangePayloa
                         customerName: originalInvoice.customer?.name || customer.name,
                         invoiceId: newInvoiceRef.id,
                     });
+
+                    const months = product.catalogId ? warrantyMonths.get(product.catalogId) || 0 : 0;
+                    if (months > 0) {
+                        const start = todayIso();
+                        transaction.set(doc(collection(dataDocRef, WARRANTIES_COLLECTION)), {
+                            imei: product.imei,
+                            inventoryId: product.id,
+                            catalogId: product.catalogId,
+                            productName: [product.brand, product.model, product.storage, product.color].filter(Boolean).join(' '),
+                            customerId: customer.id,
+                            customerName: originalInvoice.customer?.name || customer.name,
+                            customerPhone: customer.phone || '',
+                            invoiceId: newInvoiceRef.id,
+                            invoiceNumber: newInvoiceNumber,
+                            months,
+                            startDate: start,
+                            endDate: addMonths(start, months),
+                            status: 'active',
+                            notes: 'Exchange',
+                            createdAt: serverTimestamp(),
+                        });
+                    }
                 }
                 
                 transaction.update(creditNoteRef, { newExchangeInvoiceId: newInvoiceRef.id, status: 'fully_used' });

@@ -2,7 +2,8 @@
 
 import { db, isConfigured } from '@/lib/firebase';
 import { collection, getDocs, doc, query, where } from 'firebase/firestore';
-import type { Product } from '@/lib/types';
+import type { Product, Warranty } from '@/lib/types';
+import { getWarrantiesForImei } from './warranties';
 import { normalizeImei } from '@/lib/imei';
 
 const DATA_PATH = 'app-data/cellsmart-data';
@@ -20,6 +21,7 @@ export type ImeiLookupResult = {
   imei: string;
   units: Product[]; // stock records for this IMEI (more than one if it was bought back)
   events: ImeiEvent[]; // newest first
+  warranties: Warranty[]; // newest first
 };
 
 const toIso = (v: any): string => {
@@ -38,10 +40,11 @@ export async function lookupImei(raw: string): Promise<ImeiLookupResult | null> 
   // Older records may have been typed with spaces; the normalized form is what new code saves.
   const variants = [...new Set([imei, raw.trim()])].filter(Boolean);
 
-  const [unitSnap, historySnap, jobSnap] = await Promise.all([
+  const [unitSnap, historySnap, jobSnap, warranties] = await Promise.all([
     getDocs(query(collection(dataDocRef, 'inventory'), where('imei', 'in', variants))),
     getDocs(query(collection(dataDocRef, 'inventory_history'), where('imei', 'in', variants))),
     getDocs(query(collection(dataDocRef, 'repair-jobs'), where('imei', 'in', variants))),
+    getWarrantiesForImei(variants),
   ]);
 
   const units = unitSnap.docs.map(d => {
@@ -120,5 +123,5 @@ export async function lookupImei(raw: string): Promise<ImeiLookupResult | null> 
   });
 
   events.sort((a, b) => (b.at || '').localeCompare(a.at || ''));
-  return { imei, units, events };
+  return { imei, units, events, warranties };
 }

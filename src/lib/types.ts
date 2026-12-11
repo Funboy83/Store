@@ -82,6 +82,27 @@ export type PhoneReceipt = {
   createdAt: string;
 };
 
+/** Warranty ticket created for each phone sold, like KiotViet's "Phiếu bảo hành". */
+export type Warranty = {
+  id: string;
+  imei: string;
+  inventoryId: string;
+  catalogId?: string;
+  productName: string;
+  customerId: string;
+  customerName: string;
+  customerPhone?: string;
+  invoiceId: string;
+  invoiceNumber?: string;
+  months: number;
+  startDate: string; // yyyy-MM-dd
+  endDate: string; // yyyy-MM-dd
+  status: 'active' | 'void';
+  voidReason?: string;
+  notes?: string;
+  createdAt: string;
+};
+
 export type ProductHistory = Product & {
   status: 'Sold' | 'Deleted' | 'Voided' | 'Returned' | 'Received';
   amount: number;

@@ -12,6 +12,7 @@ import type { Invoice, InvoiceItem, Product, Customer, InvoiceDetail, InvoiceHis
 import { getInventory } from './inventory';
 import { _createPaymentWithinTransaction } from './payment';
 import { imeiFromInvoiceItem } from '../imei';
+import { addMonths, todayIso } from '../warranty-utils';
 
 const InvoiceSummarySchema = z.object({
   items: z.array(z.object({
@@ -45,6 +46,8 @@ const DATA_PATH = 'app-data/cellsmart-data';
 const INVOICES_COLLECTION = 'invoices';
 const INVENTORY_COLLECTION = 'inventory';
 const INVENTORY_HISTORY_COLLECTION = 'inventory_history';
+const CATALOG_COLLECTION = 'phone_catalog';
+const WARRANTIES_COLLECTION = 'warranties';
 const CUSTOMERS_COLLECTION = 'customers';
 const PAYMENTS_COLLECTION = 'payments';
 const WALK_IN_CUSTOMER_ID = 'Aj0l1O2kJcvlF3J0uVMX';
@@ -282,6 +285,15 @@ export async function _createInvoiceWithItems(
     products.set(item.id, product);
   });
 
+  // Warranty months come from each phone's catalog product
+  const catalogIds = [...new Set([...products.values()].map(p => p.catalogId).filter(Boolean) as string[])];
+  const catalogSnaps = await Promise.all(catalogIds.map(id => getDoc(doc(dataDocRef, `${CATALOG_COLLECTION}/${id}`))));
+  const warrantyMonths = new Map<string, number>();
+  catalogSnaps.forEach(snap => {
+    if (snap.exists()) warrantyMonths.set(snap.id, Number(snap.data().warrantyMonths) || 0);
+  });
+  const saleDate = /^\d{4}-\d{2}-\d{2}$/.test(invoiceData.issueDate || '') ? invoiceData.issueDate : todayIso();
+
   // Handle inventory updates and history for sold items
   for (const item of items) {
     const product = item.isCustom ? undefined : products.get(item.id);
@@ -315,6 +327,27 @@ export async function _createInvoiceWithItems(
         customerName: invoiceData.customerName || customer.name,
         invoiceId: invoiceRef.id,
       });
+
+      // Warranty ticket for this phone
+      const months = product.catalogId ? warrantyMonths.get(product.catalogId) || 0 : 0;
+      if (months > 0) {
+        batch.set(doc(collection(dataDocRef, WARRANTIES_COLLECTION)), {
+          imei: product.imei,
+          inventoryId: product.id,
+          catalogId: product.catalogId,
+          productName: [product.brand, product.model, product.storage, product.color].filter(Boolean).join(' '),
+          customerId: customer.id,
+          customerName: invoiceData.customerName || customer.name,
+          customerPhone: customer.phone || '',
+          invoiceId: invoiceRef.id,
+          invoiceNumber: invoiceData.invoiceNumber || '',
+          months,
+          startDate: saleDate,
+          endDate: addMonths(saleDate, months),
+          status: 'active',
+          createdAt: serverTimestamp(),
+        });
+      }
     }
   }
 
@@ -577,6 +610,10 @@ export async function archiveInvoice(invoice: InvoiceDetail): Promise<{ success:
       // Mark history entry as voided
       batch.update(docSnap.ref, { status: 'Voided' });
     }
+
+    // Void the warranty tickets of this sale
+    const warrantiesSnap = await getDocs(query(collection(dataDocRef, WARRANTIES_COLLECTION), where('invoiceId', '==', invoice.id)));
+    warrantiesSnap.docs.forEach(w => batch.update(w.ref, { status: 'void', voidReason: 'Sale voided' }));
 
     await batch.commit();
 
