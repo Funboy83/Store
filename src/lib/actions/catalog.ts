@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { db, isConfigured } from '@/lib/firebase';
 import { collection, getDocs, addDoc, doc, updateDoc, serverTimestamp, query, where } from 'firebase/firestore';
 import type { CatalogProduct } from '@/lib/types';
+import { normalizeUpc, normalizePartNumber, catalogDisplayName } from '@/lib/catalog-utils';
 
 const DATA_PATH = 'app-data/cellsmart-data';
 const CATALOG_COLLECTION = 'phone_catalog';
@@ -16,6 +17,12 @@ const CatalogSchema = z.object({
   storage: z.string().trim().min(1, 'Storage is required'),
   color: z.string().trim().min(1, 'Color is required'),
   carrier: z.string().trim().optional().default(''),
+  upc: z.string().optional().default('')
+    .transform(normalizeUpc)
+    .refine(v => v === '' || /^\d{8,14}$/.test(v), 'UPC should be 8 to 14 digits'),
+  partNumber: z.string().optional().default('')
+    .transform(normalizePartNumber)
+    .refine(v => v.length <= 40, 'Part number is too long'),
   price: z.coerce.number().min(0, 'Price must be 0 or more'),
   cost: z.coerce.number().min(0).optional(),
   warrantyMonths: z.coerce.number().int().min(0).max(120).optional(),
@@ -24,6 +31,7 @@ const CatalogSchema = z.object({
 
 export type CatalogFormState = {
   success?: boolean;
+  id?: string; // set when a new product was added
   errors?: Partial<Record<keyof z.infer<typeof CatalogSchema> | '_form', string[]>>;
 };
 
@@ -34,6 +42,34 @@ function parseForm(formData: FormData) {
     if (raw[key] === '' || raw[key] === undefined) delete raw[key];
   }
   return CatalogSchema.safeParse(raw);
+}
+
+/**
+ * UPC and part number must each belong to one catalog product, so a scan
+ * always picks exactly one model. Returns field errors for any clash.
+ */
+async function findCodeClashes(
+  catalogRef: ReturnType<typeof collection>,
+  data: { upc: string; partNumber: string },
+  selfId?: string
+): Promise<CatalogFormState['errors'] | undefined> {
+  const errors: NonNullable<CatalogFormState['errors']> = {};
+  const checks: Array<['upc' | 'partNumber', string, string]> = [
+    ['upc', data.upc, 'UPC'],
+    ['partNumber', data.partNumber, 'Part number'],
+  ];
+  for (const [field, value, label] of checks) {
+    if (!value) continue;
+    const snap = await getDocs(query(catalogRef, where(field, '==', value)));
+    const other = snap.docs.find(d => d.id !== selfId);
+    if (other) {
+      const o = other.data();
+      errors[field] = [`${label} ${value} is already used by ${catalogDisplayName({
+        brand: o.brand || '', model: o.model || '', storage: o.storage || '', color: o.color || '', carrier: o.carrier || '',
+      })}.`];
+    }
+  }
+  return Object.keys(errors).length ? errors : undefined;
 }
 
 export async function getCatalog(): Promise<CatalogProduct[]> {
@@ -59,6 +95,8 @@ export async function getCatalog(): Promise<CatalogProduct[]> {
           storage: data.storage || '',
           color: data.color || '',
           carrier: data.carrier || '',
+          upc: data.upc || '',
+          partNumber: data.partNumber || '',
           price: Number(data.price) || 0,
           cost: data.cost ?? undefined,
           warrantyMonths: data.warrantyMonths ?? undefined,
@@ -95,7 +133,9 @@ export async function addCatalogProduct(_prev: CatalogFormState, formData: FormD
     if (duplicate) {
       return { errors: { _form: ['This product (same brand, model, storage, color and carrier) is already in the catalog.'] } };
     }
-    await addDoc(catalogRef, {
+    const clashes = await findCodeClashes(catalogRef, data);
+    if (clashes) return { errors: clashes };
+    const created = await addDoc(catalogRef, {
       ...data,
       active: true,
       createdAt: serverTimestamp(),
@@ -103,7 +143,7 @@ export async function addCatalogProduct(_prev: CatalogFormState, formData: FormD
     });
     revalidatePath('/dashboard/catalog');
     revalidatePath('/dashboard/inventory/receive');
-    return { success: true };
+    return { success: true, id: created.id };
   } catch (error) {
     console.error('Error adding catalog product:', error);
     return { errors: { _form: ['Failed to add product.'] } };
@@ -115,7 +155,10 @@ export async function updateCatalogProduct(id: string, _prev: CatalogFormState, 
   if (!parsed.success) return { errors: parsed.error.flatten().fieldErrors };
   if (!isConfigured) return { errors: { _form: ['Firebase is not configured.'] } };
   try {
-    const ref = doc(doc(db, DATA_PATH), `${CATALOG_COLLECTION}/${id}`);
+    const dataDocRef = doc(db, DATA_PATH);
+    const clashes = await findCodeClashes(collection(dataDocRef, CATALOG_COLLECTION), parsed.data, id);
+    if (clashes) return { errors: clashes };
+    const ref = doc(dataDocRef, `${CATALOG_COLLECTION}/${id}`);
     await updateDoc(ref, { ...parsed.data, updatedAt: serverTimestamp() });
     revalidatePath('/dashboard/catalog');
     revalidatePath('/dashboard/inventory/receive');
