@@ -47,6 +47,8 @@ export type CatalogProduct = {
   storage: string;
   color: string;
   carrier: string;
+  upc?: string; // box barcode, digits only; unique in the catalog
+  partNumber?: string; // e.g. "MG1D4LL/A"; unique in the catalog
   price: number; // default sale price
   cost?: number; // default purchase cost
   warrantyMonths?: number;

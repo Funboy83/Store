@@ -11,6 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useToast } from '@/hooks/use-toast';
 import { setCatalogProductActive } from '@/lib/actions/catalog';
 import type { CatalogProduct } from '@/lib/types';
+import { findCatalogByCode } from '@/lib/catalog-utils';
 
 const money = (n?: number) =>
   n === undefined || n === null ? '—' : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n);
@@ -23,9 +24,12 @@ export function CatalogTable({ products }: { products: CatalogProduct[] }) {
 
   const rows = useMemo(() => {
     const q = search.trim().toLowerCase();
+    // A scanned UPC or part number shows that one product, hidden or not.
+    const scanned = q ? findCatalogByCode(products, search) : undefined;
+    if (scanned) return [scanned];
     return products.filter(p =>
       (showHidden || p.active) &&
-      (!q || [p.brand, p.model, p.storage, p.color, p.carrier].join(' ').toLowerCase().includes(q))
+      (!q || [p.brand, p.model, p.storage, p.color, p.carrier, p.upc, p.partNumber].join(' ').toLowerCase().includes(q))
     );
   }, [products, search, showHidden]);
 
@@ -39,7 +43,7 @@ export function CatalogTable({ products }: { products: CatalogProduct[] }) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-4">
-        <Input placeholder="Search brand, model, storage, color..." value={search} onChange={e => setSearch(e.target.value)} className="max-w-sm" />
+        <Input placeholder="Search or scan UPC, part number, model..." value={search} onChange={e => setSearch(e.target.value)} className="max-w-sm" />
         <div className="flex items-center gap-2">
           <Switch id="show-hidden" checked={showHidden} onCheckedChange={setShowHidden} />
           <Label htmlFor="show-hidden">Show hidden products</Label>
@@ -72,6 +76,11 @@ export function CatalogTable({ products }: { products: CatalogProduct[] }) {
                 <TableCell>
                   <div className="font-medium">{p.model}</div>
                   <div className="text-sm text-muted-foreground">{p.brand}</div>
+                  {(p.partNumber || p.upc) && (
+                    <div className="font-mono text-xs text-muted-foreground">
+                      {[p.partNumber, p.upc && `UPC ${p.upc}`].filter(Boolean).join(' · ')}
+                    </div>
+                  )}
                 </TableCell>
                 <TableCell>{p.storage}</TableCell>
                 <TableCell>{p.color}</TableCell>

@@ -1,10 +1,10 @@
 'use client';
 
-import { useMemo, useState, useTransition } from 'react';
+import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { format } from 'date-fns';
-import { Plus, Trash2, X, Loader2 } from 'lucide-react';
+import { Plus, Trash2, X, Loader2, ScanBarcode } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -14,12 +14,14 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Combobox } from '@/components/ui/combobox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { AddableCombobox } from '@/components/inventory/addable-combobox';
+import { CatalogForm } from '@/components/catalog/catalog-form';
 import { useToast } from '@/hooks/use-toast';
 import { getGradeOptions, addGradeOption, getConditionOptions, addConditionOption } from '@/lib/actions/options';
 import { checkImeisInStock, createPhoneReceipt } from '@/lib/actions/phone-receipts';
 import { normalizeImei, isValidImeiOrSerial } from '@/lib/imei';
-import { catalogDisplayName, MAX_PHONES_PER_RECEIPT } from '@/lib/catalog-utils';
+import { catalogDisplayName, MAX_PHONES_PER_RECEIPT, findCatalogByCode, looksLikeUpc, normalizeUpc } from '@/lib/catalog-utils';
 import type { CatalogProduct, Supplier } from '@/lib/types';
 
 type Line = {
@@ -36,11 +38,11 @@ type Line = {
 
 const money = (n: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n);
 
-const newLine = (): Line => ({
+const newLine = (product?: CatalogProduct): Line => ({
   key: `${Date.now()}-${Math.random()}`,
-  catalogId: '',
-  unitCost: '',
-  price: '',
+  catalogId: product?.id ?? '',
+  unitCost: product?.cost !== undefined ? String(product.cost) : '',
+  price: product ? String(product.price ?? '') : '',
   grade: '',
   condition: 'New',
   battery: '100',
@@ -60,11 +62,16 @@ export function ReceiveForm({ catalog, suppliers }: { catalog: CatalogProduct[];
   const [lines, setLines] = useState<Line[]>([newLine()]);
   const [inStock, setInStock] = useState<Set<string>>(new Set());
   const [serverErrors, setServerErrors] = useState<string[]>([]);
+  const [boxScan, setBoxScan] = useState('');
+  const [newProductUpc, setNewProductUpc] = useState<string | null>(null);
+  const [pendingProductId, setPendingProductId] = useState<string | null>(null);
+  const [focusLineKey, setFocusLineKey] = useState<string | null>(null);
+  const imeiInputs = useRef(new Map<string, HTMLTextAreaElement>());
 
   const activeCatalog = useMemo(() => catalog.filter(p => p.active), [catalog]);
   const catalogById = useMemo(() => new Map(catalog.map(p => [p.id, p])), [catalog]);
   const productOptions = useMemo(
-    () => activeCatalog.map(p => ({ value: p.id, label: `${catalogDisplayName(p)} (in stock: ${p.inStock || 0})` })),
+    () => activeCatalog.map(p => ({ value: p.id, label: `${catalogDisplayName(p)}${p.partNumber ? ` · ${p.partNumber}` : ''} (in stock: ${p.inStock || 0})` })),
     [activeCatalog]
   );
 
@@ -90,8 +97,82 @@ export function ReceiveForm({ catalog, suppliers }: { catalog: CatalogProduct[];
     });
   };
 
+  /** Puts a catalog product on a line (reusing its line or an empty one) and moves the cursor to its IMEI box. */
+  const pickProduct = (product: CatalogProduct) => {
+    let targetKey = lines.find(l => l.catalogId === product.id)?.key;
+    if (!targetKey) {
+      const empty = lines.find(l => !l.catalogId);
+      if (empty) {
+        targetKey = empty.key;
+        selectProduct(empty.key, product.id);
+      } else {
+        const line = newLine(product);
+        targetKey = line.key;
+        setLines(prev => [...prev, line]);
+      }
+    }
+    setFocusLineKey(targetKey);
+    if (!product.active) {
+      toast({ title: 'Hidden product', description: `${catalogDisplayName(product)} is hidden in the catalog, but was picked anyway.` });
+    }
+  };
+
+  /** A box barcode (UPC) or part number was scanned. Returns true if it was handled. */
+  const handleProductCode = (code: string): boolean => {
+    const product = findCatalogByCode(catalog, code);
+    if (product) {
+      pickProduct(product);
+      return true;
+    }
+    if (looksLikeUpc(code)) {
+      setNewProductUpc(normalizeUpc(code));
+      return true;
+    }
+    return false;
+  };
+
+  const handleBoxScan = () => {
+    const code = boxScan.trim();
+    if (!code) return;
+    if (!handleProductCode(code)) {
+      toast({ title: 'Not in catalog', description: `No catalog product has UPC or part number ${code}.`, variant: 'destructive' });
+    }
+    setBoxScan('');
+  };
+
+  // Move the cursor to the IMEI box of the line that just got a product.
+  useEffect(() => {
+    if (!focusLineKey) return;
+    const el = imeiInputs.current.get(focusLineKey);
+    if (el && !el.disabled) {
+      el.focus();
+      el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      setFocusLineKey(null);
+    }
+  }, [focusLineKey, lines]);
+
+  // After creating a product from an unknown UPC, pick it as soon as the refreshed catalog has it.
+  useEffect(() => {
+    if (!pendingProductId) return;
+    const product = catalogById.get(pendingProductId);
+    if (product) {
+      setPendingProductId(null);
+      pickProduct(product);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingProductId, catalogById]);
+
   const addImeis = async (key: string, text: string) => {
-    const codes = text.split(/[\s,;]+/).map(normalizeImei).filter(Boolean);
+    // A box UPC or part number scanned into the IMEI box switches product instead of becoming an IMEI.
+    const tokens = text.split(/[\s,;]+/).filter(Boolean);
+    const productTokens = tokens.filter(t => findCatalogByCode(catalog, t) || looksLikeUpc(t));
+    if (productTokens.length) {
+      setLines(prev => prev.map(l => (l.key === key ? { ...l, scan: '' } : l)));
+      const current = lines.find(l => l.key === key)?.catalogId;
+      const last = productTokens[productTokens.length - 1];
+      if (findCatalogByCode(catalog, last)?.id !== current) handleProductCode(last);
+    }
+    const codes = tokens.filter(t => !productTokens.includes(t)).map(normalizeImei).filter(Boolean);
     if (codes.length === 0) return;
     const invalid = codes.filter(c => !isValidImeiOrSerial(c));
     const valid = codes.filter(c => isValidImeiOrSerial(c));
@@ -180,6 +261,31 @@ export function ReceiveForm({ catalog, suppliers }: { catalog: CatalogProduct[];
           </CardContent>
         </Card>
 
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2 text-base"><ScanBarcode className="h-4 w-4" /> Scan box</CardTitle>
+            <CardDescription>
+              Scan the UPC (or type the part number, e.g. MG1D4LL/A) to pick the catalog product, then scan each IMEI.
+              Scanning the next box&apos;s UPC in the IMEI box switches product.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Input
+              value={boxScan}
+              onChange={e => setBoxScan(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleBoxScan();
+                }
+              }}
+              placeholder="Scan UPC or part number, then Enter"
+              aria-label="Scan box UPC or part number"
+              autoFocus
+            />
+          </CardContent>
+        </Card>
+
         {lines.map((line, index) => {
           const product = catalogById.get(line.catalogId);
           return (
@@ -229,6 +335,10 @@ export function ReceiveForm({ catalog, suppliers }: { catalog: CatalogProduct[];
                   <Label>IMEI / serial numbers</Label>
                   <Textarea
                     rows={2}
+                    ref={el => {
+                      if (el) imeiInputs.current.set(line.key, el);
+                      else imeiInputs.current.delete(line.key);
+                    }}
                     value={line.scan}
                     disabled={!line.catalogId}
                     placeholder={line.catalogId ? 'Scan or type an IMEI/serial and press Enter. You can also paste a list.' : 'Pick a product first'}
@@ -277,6 +387,27 @@ export function ReceiveForm({ catalog, suppliers }: { catalog: CatalogProduct[];
           </Link>
         </div>
       </div>
+
+      <Dialog open={newProductUpc !== null} onOpenChange={open => !open && setNewProductUpc(null)}>
+        <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto p-0">
+          <DialogHeader className="px-6 pt-6">
+            <DialogTitle>UPC {newProductUpc} isn&apos;t in the catalog</DialogTitle>
+            <DialogDescription>Add it now and it will be picked on this receipt. Next time, scanning this UPC picks it right away.</DialogDescription>
+          </DialogHeader>
+          {newProductUpc !== null && (
+            <CatalogForm
+              key={newProductUpc}
+              initialUpc={newProductUpc}
+              onCancel={() => setNewProductUpc(null)}
+              onSaved={id => {
+                setNewProductUpc(null);
+                setPendingProductId(id);
+                router.refresh();
+              }}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
 
       <div className="space-y-4">
         <Card className="lg:sticky lg:top-4">
