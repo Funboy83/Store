@@ -1,5 +1,6 @@
 import Link from 'next/link';
-import { ArrowLeft, Search } from 'lucide-react';
+import { ArrowLeft, Search, ScanSearch } from 'lucide-react';
+import { PageHeader } from '@/components/layout/page-header';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
@@ -28,14 +29,16 @@ export default async function ImeiLookupPage({ searchParams }: { searchParams: P
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center gap-4">
-        <Link href="/dashboard/inventory"><Button variant="outline" size="icon"><ArrowLeft className="h-4 w-4" /></Button></Link>
-        <h1 className="text-2xl font-bold tracking-tight">IMEI / serial lookup</h1>
-      </div>
+      <PageHeader
+        icon={ScanSearch}
+        title="IMEI Lookup"
+        description="Scan or type an IMEI or serial to see its full history: received, sold, returned, repaired."
+        actions={<Button asChild variant="outline"><Link href="/dashboard/inventory"><ArrowLeft className="mr-2 h-4 w-4" />Phones in stock</Link></Button>}
+      />
 
-      <form method="get" className="flex max-w-xl gap-2">
-        <Input name="imei" defaultValue={query} placeholder="Scan or type an IMEI or serial" autoFocus />
-        <Button type="submit"><Search className="mr-2 h-4 w-4" />Look up</Button>
+      <form method="get" className="flex max-w-2xl gap-2">
+        <Input className="h-12 rounded-xl text-base font-mono" name="imei" defaultValue={query} placeholder="Scan or type an IMEI or serial" autoFocus />
+        <Button type="submit" size="lg"><Search className="mr-2 h-4 w-4" />Look up</Button>
       </form>
 
       {query && result && result.units.length === 0 && result.events.length === 0 && (

@@ -1,4 +1,5 @@
-
+import { Landmark } from 'lucide-react';
+import { PageHeader } from '@/components/layout/page-header';
 import { getPayments } from '@/lib/actions/payment';
 import { RecentPaymentsTable } from '@/components/finance/recent-payments-table';
 
@@ -10,7 +11,7 @@ export default async function FinancePage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-2xl font-bold tracking-tight">Finance Dashboard</h1>
+      <PageHeader icon={Landmark} title="Finance" description="Payments received across all invoices." />
       <RecentPaymentsTable payments={serializedPayments} />
     </div>
   );

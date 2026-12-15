@@ -4,72 +4,58 @@ import { PendingPickups } from '@/components/repairs/pending-pickups';
 import { InventoryStatsCard } from '@/components/repairs/inventory-stats-card';
 import { getRepairJobStats } from '@/lib/actions/repair-jobs';
 import { Button } from '@/components/ui/button';
-import { Plus, Search, Filter } from 'lucide-react';
+import { Plus, Search, Hammer, DollarSign, CalendarDays, TrendingUp } from 'lucide-react';
+import { Card } from '@/components/ui/card';
+import { PageHeader } from '@/components/layout/page-header';
 import Link from 'next/link';
 
 export default async function RepairDashboardPage() {
   const stats = await getRepairJobStats();
 
   return (
-    <div className="flex flex-col gap-6 p-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Repair Dashboard</h1>
-          <p className="text-muted-foreground">
-            Manage and track all repair jobs
-          </p>
-        </div>
-        <div className="flex items-center space-x-2">
-          <Button variant="outline" size="sm">
-            <Search className="h-4 w-4 mr-2" />
-            Search Jobs
-          </Button>
-          <Button variant="outline" size="sm">
-            <Filter className="h-4 w-4 mr-2" />
-            Filter
-          </Button>
-          <Button asChild>
-            <Link href="/dashboard/jobs/new">
-              <Plus className="h-4 w-4 mr-2" />
-              New Job
-            </Link>
-          </Button>
-        </div>
-      </div>
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        icon={Hammer}
+        title="Repair Board"
+        description="Every device in the shop, from check-in to pickup."
+        actions={
+          <>
+            <Button asChild variant="outline">
+              <Link href="/dashboard/jobs">
+                <Search className="h-4 w-4 mr-2" />
+                Find a job
+              </Link>
+            </Button>
+            <Button asChild>
+              <Link href="/dashboard/jobs/new">
+                <Plus className="h-4 w-4 mr-2" />
+                New repair job
+              </Link>
+            </Button>
+          </>
+        }
+      />
 
       {/* Stats Cards */}
       <RepairStatsCards stats={stats.jobs} />
 
       {/* Revenue Cards */}
-      <div className="grid gap-4 md:grid-cols-3">
-        <div className="bg-card border rounded-lg p-6">
-          <div className="flex items-center space-x-2">
-            <div className="text-2xl">💰</div>
-            <div>
-              <p className="text-sm font-medium text-muted-foreground">Today</p>
-              <p className="text-2xl font-bold">${stats.revenue.today}</p>
+      <div className="grid grid-cols-3 gap-3 sm:gap-4">
+        {[
+          { label: 'Today', value: stats.revenue.today, icon: DollarSign },
+          { label: 'This Week', value: stats.revenue.thisWeek, icon: CalendarDays },
+          { label: 'This Month', value: stats.revenue.thisMonth, icon: TrendingUp },
+        ].map((r) => (
+          <Card key={r.label} className="flex items-center gap-3 p-4 sm:p-5">
+            <div className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 ring-1 ring-inset ring-emerald-600/10 sm:flex">
+              <r.icon className="h-5 w-5" />
             </div>
-          </div>
-        </div>
-        <div className="bg-card border rounded-lg p-6">
-          <div className="flex items-center space-x-2">
-            <div className="text-2xl">📊</div>
             <div>
-              <p className="text-sm font-medium text-muted-foreground">This Week</p>
-              <p className="text-2xl font-bold">${stats.revenue.thisWeek}</p>
+              <p className="text-xs font-medium text-muted-foreground sm:text-sm">{r.label}</p>
+              <p className="text-lg font-bold tabular-nums sm:text-2xl">${r.value}</p>
             </div>
-          </div>
-        </div>
-        <div className="bg-card border rounded-lg p-6">
-          <div className="flex items-center space-x-2">
-            <div className="text-2xl">📈</div>
-            <div>
-              <p className="text-sm font-medium text-muted-foreground">This Month</p>
-              <p className="text-2xl font-bold">${stats.revenue.thisMonth}</p>
-            </div>
-          </div>
-        </div>
+          </Card>
+        ))}
       </div>
 
       {/* Main Content Grid */}
@@ -90,7 +76,7 @@ export default async function RepairDashboardPage() {
       </div>
 
       {/* Quick Actions */}
-      <div className="bg-muted/50 rounded-lg p-6">
+      <Card className="p-5 sm:p-6">
         <h3 className="font-semibold mb-4">Quick Actions</h3>
         <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
           <Button variant="outline" className="justify-start" asChild>
@@ -118,7 +104,7 @@ export default async function RepairDashboardPage() {
             </Link>
           </Button>
         </div>
-      </div>
+      </Card>
     </div>
   );
 }

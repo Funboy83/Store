@@ -73,15 +73,15 @@ export function InvoiceTable({ invoices, title = "Invoices", onArchive, showRefu
   const getPaymentStatusVariant = (status?: Invoice['status']) => {
     switch (status) {
       case 'Paid':
-        return 'default';
+        return 'success' as const;
       case 'Partial':
-        return 'secondary';
+        return 'warning' as const;
       case 'Unpaid':
-        return 'destructive';
+        return 'danger' as const;
       case 'Overdue':
-        return 'destructive';
+        return 'danger' as const;
       default:
-        return 'outline';
+        return 'outline' as const;
     }
   }
 
@@ -112,14 +112,14 @@ export function InvoiceTable({ invoices, title = "Invoices", onArchive, showRefu
                 ) : (
                   filteredInvoices.map((invoice) => (
                     <TableRow key={invoice.id}>
-                      <TableCell className="font-medium">{invoice.invoiceNumber}</TableCell>
+                      <TableCell className="font-semibold">{invoice.invoiceNumber}</TableCell>
                       <TableCell>{getCustomerName(invoice)}</TableCell>
                       <TableCell>
                         <Badge variant={getPaymentStatusVariant(invoice.status)}>{invoice.status || 'Paid'}</Badge>
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center gap-2">
-                          {invoice.status !== 'Voided' && <Badge variant="default" className="bg-green-600 hover:bg-green-700">Active</Badge>}
+                          {invoice.status !== 'Voided' && <Badge variant="outline" className="gap-1.5 font-medium text-muted-foreground"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />Active</Badge>}
                           {invoice.isEdited && <Badge variant="secondary">Edited</Badge>}
                            {invoice.relatedCreditNoteId && (
                             <Link href={`/dashboard/credit-notes/${invoice.relatedCreditNoteId}`}>

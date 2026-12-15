@@ -24,7 +24,7 @@ export function SalesChart({ data }: SalesChartProps) {
   };
 
   return (
-    <Card>
+    <Card className="h-full">
       <CardHeader>
         <CardTitle>Sales Overview</CardTitle>
         <p className="text-sm text-muted-foreground">
@@ -49,7 +49,7 @@ export function SalesChart({ data }: SalesChartProps) {
               tickFormatter={formatYAxisValue}
             />
             <Tooltip
-              cursor={{ fill: 'hsl(var(--accent) / 0.2)' }}
+              cursor={{ fill: 'hsl(var(--accent))' }}
               contentStyle={{ 
                 background: 'hsl(var(--background))',
                 border: '1px solid hsl(var(--border))',
@@ -57,7 +57,7 @@ export function SalesChart({ data }: SalesChartProps) {
               }}
               formatter={(value: number) => [formatTooltipValue(value), 'Revenue']}
             />
-            <Bar dataKey="revenue" fill="hsl(var(--primary))" radius={[4, 4, 0, 0]} />
+            <Bar dataKey="revenue" fill="hsl(var(--primary))" radius={[6, 6, 0, 0]} maxBarSize={36} />
           </BarChart>
         </ResponsiveContainer>
         {data.length === 0 && (

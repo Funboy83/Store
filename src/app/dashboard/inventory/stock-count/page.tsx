@@ -1,5 +1,6 @@
 import Link from 'next/link';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, ScanLine } from 'lucide-react';
+import { PageHeader } from '@/components/layout/page-header';
 import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { getInventory } from '@/lib/actions/inventory';
@@ -13,10 +14,12 @@ export default async function StockCountPage() {
   const inStock = inventory.filter(p => p.status === 'Available');
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center gap-4">
-        <Link href="/dashboard/inventory"><Button variant="outline" size="icon"><ArrowLeft className="h-4 w-4" /></Button></Link>
-        <h1 className="text-2xl font-bold tracking-tight">Stock count by IMEI</h1>
-      </div>
+      <PageHeader
+        icon={ScanLine}
+        title="Stock Count"
+        description="Scan every phone on the shelf. We show what is missing and what is extra."
+        actions={<Button asChild variant="outline"><Link href="/dashboard/inventory"><ArrowLeft className="mr-2 h-4 w-4" />Phones in stock</Link></Button>}
+      />
       <StockCountWorkspace inStock={inStock} />
       {counts.length > 0 && (
         <div className="space-y-2">
