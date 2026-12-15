@@ -16,17 +16,17 @@ interface JobsTableProps {
 const getStatusColor = (status: RepairJob['status']) => {
   switch (status) {
     case 'Waiting for Parts':
-      return 'destructive';
+      return 'warning' as const;
     case 'In Progress':
-      return 'default';
+      return 'info' as const;
     case 'Ready for Pickup':
-      return 'secondary';
+      return 'success' as const;
     case 'Completed':
-      return 'outline';
+      return 'outline' as const;
     case 'Paid':
-      return 'secondary';
+      return 'secondary' as const;
     default:
-      return 'outline';
+      return 'outline' as const;
   }
 };
 

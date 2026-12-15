@@ -5,7 +5,8 @@
 import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
-import { PlusCircle, ListFilter } from 'lucide-react';
+import { PlusCircle, ListFilter, ReceiptText } from 'lucide-react';
+import { PageHeader } from '@/components/layout/page-header';
 import { getInvoices, archiveInvoice } from '@/lib/actions/invoice';
 import {
   AlertDialog,
@@ -95,47 +96,54 @@ export default function InvoicesPage() {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex items-start justify-between">
-        <div>
-            <h1 className="text-3xl font-bold tracking-tight">Invoice Dashboard</h1>
-            <p className="text-muted-foreground mt-1">Filter and manage your invoices below.</p>
-        </div>
-        <Link href="/dashboard/invoices/create" passHref>
-            <Button>
+      <PageHeader
+        icon={ReceiptText}
+        title="Invoices"
+        description="Every sale, with payment status at a glance."
+        actions={
+          <Button asChild>
+            <Link href="/dashboard/invoices/create">
               <PlusCircle className="mr-2 h-4 w-4" />
-              New Invoice
-            </Button>
-        </Link>
-      </div>
+              New sale
+            </Link>
+          </Button>
+        }
+      />
 
-       <div className="flex items-center gap-2">
-            <Button 
-                variant={filter === 'all' ? 'default' : 'outline'}
-                onClick={() => setFilter('all')}
+      <div className="flex items-center gap-2">
+        <div className="inline-flex rounded-xl border bg-muted/60 p-1">
+          {([
+            ['all', 'All', invoices.length],
+            ['paid', 'Paid', invoices.filter(inv => inv.status === 'Paid').length],
+            ['unpaid', 'Unpaid & Partial', invoices.filter(inv => inv.status === 'Unpaid' || inv.status === 'Partial').length],
+          ] as const).map(([key, label, count]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setFilter(key)}
+              className={cn(
+                'inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm font-medium transition-all',
+                filter === key ? 'bg-background text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
+              )}
             >
-                All Invoices
-            </Button>
-             <Button 
-                variant={filter === 'paid' ? 'default' : 'outline'}
-                onClick={() => setFilter('paid')}
-            >
-                Paid
-            </Button>
-             <Button 
-                variant={filter === 'unpaid' ? 'default' : 'outline'}
-                onClick={() => setFilter('unpaid')}
-            >
-                Unpaid & Partial
-            </Button>
-            <Button 
-                variant="outline" 
-                className="ml-auto"
-                onClick={() => toast({ title: 'Coming Soon!', description: 'Advanced filtering will be available in a future update.'})}
-            >
-              <ListFilter className="mr-2 h-4 w-4" />
-              Filters
-            </Button>
+              {label}
+              {!loading && (
+                <span className={cn('rounded-full px-1.5 text-xs tabular-nums', filter === key ? 'bg-accent text-accent-foreground' : 'bg-muted-foreground/10')}>
+                  {count}
+                </span>
+              )}
+            </button>
+          ))}
         </div>
+        <Button
+          variant="outline"
+          className="ml-auto"
+          onClick={() => toast({ title: 'Coming Soon!', description: 'Advanced filtering will be available in a future update.'})}
+        >
+          <ListFilter className="mr-2 h-4 w-4" />
+          Filters
+        </Button>
+      </div>
 
 
       {loading ? (

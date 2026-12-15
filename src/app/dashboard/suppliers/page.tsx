@@ -1,3 +1,5 @@
+import { Truck } from 'lucide-react';
+import { PageHeader } from '@/components/layout/page-header';
 import { getSuppliers } from '@/lib/actions/suppliers';
 import { SupplierTable } from './supplier-table';
 import { SupplierStats } from '@/components/suppliers';
@@ -13,7 +15,7 @@ export default async function SuppliersPage() {
 
   return (
     <div className="flex flex-col gap-6">
-        <h1 className="text-3xl font-bold tracking-tight">Supplier Management</h1>
+        <PageHeader icon={Truck} title="Suppliers" description="Who you buy phones and parts from." />
         <SupplierStats
           totalSuppliers={totalSuppliers}
           activeSuppliers={activeSuppliers}

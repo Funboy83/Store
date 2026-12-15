@@ -1,4 +1,5 @@
-
+import { Users } from 'lucide-react';
+import { PageHeader } from '@/components/layout/page-header';
 import { getCustomers } from '@/lib/actions/customers';
 import { CustomerTable } from './customer-table';
 import { CustomerStats } from '@/components/customers/stats-cards';
@@ -14,7 +15,7 @@ export default async function CustomersPage() {
 
   return (
     <div className="flex flex-col gap-6">
-        <h1 className="text-3xl font-bold tracking-tight">Customer Management</h1>
+        <PageHeader icon={Users} title="Customers" description="Store customers, what they bought and what they owe." />
         <CustomerStats
           totalCustomers={totalCustomers}
           activeCustomers={activeCustomers}

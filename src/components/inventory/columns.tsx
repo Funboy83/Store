@@ -29,7 +29,6 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Product } from "@/lib/types"
 import { deleteProduct } from "@/lib/actions/inventory"
 import { useToast } from "@/hooks/use-toast"
-import { cn } from "@/lib/utils"
 
 export const columns: ColumnDef<Product>[] = [
   {
@@ -164,7 +163,7 @@ export const columns: ColumnDef<Product>[] = [
     header: "Status",
     cell: ({ row }) => {
       const status = row.getValue("status") as string;
-      return <Badge className={cn(status === 'Available' ? 'bg-green-600' : 'bg-gray-500')}>{status}</Badge>
+      return <Badge variant={status === 'Available' ? 'success' : 'secondary'}>{status}</Badge>
     }
   },
   {

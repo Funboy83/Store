@@ -59,7 +59,8 @@ export function ReceiveForm({ catalog, suppliers }: { catalog: CatalogProduct[];
   const [date, setDate] = useState(format(new Date(), 'yyyy-MM-dd'));
   const [reference, setReference] = useState('');
   const [notes, setNotes] = useState('');
-  const [lines, setLines] = useState<Line[]>([newLine()]);
+  // Fixed key for the first line so the server and the browser render the same HTML
+  const [lines, setLines] = useState<Line[]>(() => [{ ...newLine(), key: 'line-0' }]);
   const [inStock, setInStock] = useState<Set<string>>(new Set());
   const [serverErrors, setServerErrors] = useState<string[]>([]);
   const [boxScan, setBoxScan] = useState('');

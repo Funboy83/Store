@@ -6,10 +6,10 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { Checkbox } from '@/components/ui/checkbox';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { DeviceCondition, RepairJob, Customer, UsedPart, UsedService, Service } from '@/lib/types';
-import { Save, Phone, Mail, Search, Plus, AlertCircle, Wrench, Package } from 'lucide-react';
+import { Save, Phone, Mail, Search, Plus, AlertCircle, Wrench, Package, User, Smartphone, Stethoscope, Check, type LucideIcon } from 'lucide-react';
+import { PageHeader } from '@/components/layout/page-header';
+import { cn } from '@/lib/utils';
 import { useRouter } from 'next/navigation';
 import { AddableCombobox } from '@/components/inventory/addable-combobox';
 import { getBrandOptions, addBrandOption } from '@/lib/actions/options';
@@ -47,6 +47,34 @@ const deviceConditions: DeviceCondition[] = [
   'Camera Issues',
   'Other',
 ];
+
+const commonProblems = [
+  'Screen replacement',
+  'Battery replacement',
+  'Charging port',
+  'Back glass',
+  'Camera',
+  'Speaker / mic',
+  'Water damage',
+  'No power',
+];
+
+function StepTitle({ step, icon: Icon, title, done }: { step: number; icon: LucideIcon; title: string; done: boolean }) {
+  return (
+    <CardTitle className="flex items-center gap-3">
+      <span
+        className={cn(
+          'flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold transition-colors',
+          done ? 'bg-emerald-500 text-white' : 'bg-accent text-accent-foreground'
+        )}
+      >
+        {done ? <Check className="h-4 w-4" /> : step}
+      </span>
+      <Icon className="h-5 w-5 text-muted-foreground" />
+      <span>{title}</span>
+    </CardTitle>
+  );
+}
 
 export function NewJobForm() {
   const router = useRouter();
@@ -371,22 +399,18 @@ export function NewJobForm() {
   };
 
   return (
-    <div className="max-w-4xl mx-auto p-6 space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">Create New Job</h1>
-          <p className="text-muted-foreground">Fill out the repair job details</p>
-        </div>
-      </div>
+    <div className="max-w-4xl mx-auto space-y-6">
+      <PageHeader
+        icon={Wrench}
+        title="New Repair Job"
+        description="Three quick steps: who, which device, what's wrong."
+      />
 
-      <form onSubmit={handleSubmit} className="space-y-6">
+      <form onSubmit={handleSubmit} className="space-y-5">
         {/* Customer Information */}
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center space-x-2">
-              <Phone className="h-5 w-5" />
-              <span>Customer Information</span>
-            </CardTitle>
+            <StepTitle step={1} icon={User} title="Customer" done={!!(customerName.trim() && customerPhone.trim())} />
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid md:grid-cols-2 gap-4">
@@ -514,10 +538,7 @@ export function NewJobForm() {
         {/* Device Information */}
         <Card>
           <CardHeader>
-            <CardTitle className="flex items-center space-x-2">
-              <Mail className="h-5 w-5" />
-              <span>Device Information</span>
-            </CardTitle>
+            <StepTitle step={2} icon={Smartphone} title="Device" done={!!(deviceMake.trim() && deviceModel.trim())} />
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="grid md:grid-cols-2 gap-4">
@@ -568,25 +589,29 @@ export function NewJobForm() {
 
             {/* Device Conditions */}
             <div className="space-y-3">
-              <Label>Device Condition (Check all that apply)</Label>
-              <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-3">
-                {deviceConditions.map((condition) => (
-                  <div key={condition} className="flex items-center space-x-2">
-                    <Checkbox
-                      id={condition}
-                      checked={selectedConditions.includes(condition)}
-                      onCheckedChange={(checked) => 
-                        handleConditionChange(condition, checked as boolean)
-                      }
-                    />
-                    <Label 
-                      htmlFor={condition} 
-                      className="text-sm font-normal cursor-pointer"
+              <Label>Device condition <span className="font-normal text-muted-foreground">(tap all that apply)</span></Label>
+              <div className="flex flex-wrap gap-2">
+                {deviceConditions.map((condition) => {
+                  const checked = selectedConditions.includes(condition);
+                  return (
+                    <button
+                      key={condition}
+                      type="button"
+                      role="checkbox"
+                      aria-checked={checked}
+                      onClick={() => handleConditionChange(condition, !checked)}
+                      className={cn(
+                        'inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-sm font-medium transition-all',
+                        checked
+                          ? 'border-primary bg-accent text-accent-foreground ring-2 ring-primary/15'
+                          : 'border-input bg-background text-muted-foreground hover:border-primary/40 hover:text-foreground'
+                      )}
                     >
+                      {checked && <Check className="h-3.5 w-3.5" />}
                       {condition}
-                    </Label>
-                  </div>
-                ))}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </CardContent>
@@ -595,11 +620,28 @@ export function NewJobForm() {
         {/* Problem Description & Cost */}
         <Card>
           <CardHeader>
-            <CardTitle>Problem Details</CardTitle>
+            <StepTitle step={3} icon={Stethoscope} title="Problem & price" done={!!(problemDescription.trim() && estimatedCost && !isNaN(parseFloat(estimatedCost)))} />
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="problemDescription">Problem Description *</Label>
+              <div className="flex flex-wrap gap-2 pb-1">
+                {commonProblems.map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() =>
+                      setProblemDescription((prev) =>
+                        prev.toLowerCase().includes(p.toLowerCase()) ? prev : prev.trim() ? `${prev.trim()}, ${p}` : p
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-full border border-dashed border-input px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/50 hover:bg-accent hover:text-accent-foreground"
+                  >
+                    <Plus className="h-3 w-3" />
+                    {p}
+                  </button>
+                ))}
+              </div>
               <Textarea
                 id="problemDescription"
                 value={problemDescription}
@@ -613,7 +655,10 @@ export function NewJobForm() {
             <div className="grid md:grid-cols-2 gap-4">
               <div className="space-y-2">
                 <Label htmlFor="estimatedCost">Estimated Cost *</Label>
+                <div className="relative">
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">$</span>
                 <Input
+                  className="pl-7 text-base font-semibold"
                   id="estimatedCost"
                   type="number"
                   step="0.01"
@@ -623,54 +668,54 @@ export function NewJobForm() {
                   placeholder="150.00"
                   required
                 />
+                </div>
               </div>
               <div className="space-y-2">
-                <Label htmlFor="priority">Priority Level</Label>
-                <Select value={priority} onValueChange={(value: any) => setPriority(value)}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="Low">Low</SelectItem>
-                    <SelectItem value="Medium">Medium</SelectItem>
-                    <SelectItem value="High">High</SelectItem>
-                    <SelectItem value="Urgent">Urgent</SelectItem>
-                  </SelectContent>
-                </Select>
+                <Label>Priority</Label>
+                <div className="grid grid-cols-4 gap-1 rounded-xl border bg-muted/60 p-1">
+                  {(['Low', 'Medium', 'High', 'Urgent'] as const).map((level) => (
+                    <button
+                      key={level}
+                      type="button"
+                      onClick={() => setPriority(level)}
+                      className={cn(
+                        'rounded-lg py-1.5 text-sm font-medium transition-all',
+                        priority === level
+                          ? level === 'Urgent'
+                            ? 'bg-rose-600 text-white shadow-soft'
+                            : level === 'High'
+                              ? 'bg-amber-500 text-white shadow-soft'
+                              : 'bg-background text-foreground shadow-soft'
+                          : 'text-muted-foreground hover:text-foreground'
+                      )}
+                    >
+                      {level}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           </CardContent>
         </Card>
 
-        {/* Form Validation Summary */}
-        {!isFormValid() && (
-          <Card className="border-orange-200 bg-orange-50">
-            <CardContent className="pt-4">
-              <div className="flex items-start space-x-3">
-                <div className="text-orange-600 mt-1">
-                  <AlertCircle className="h-5 w-5" />
-                </div>
-                <div>
-                  <h3 className="font-medium text-orange-800 mb-2">Required Fields Missing:</h3>
-                  <ul className="space-y-1 text-sm text-orange-700">
-                    {getValidationErrors().map((error, index) => (
-                      <li key={index} className="flex items-center space-x-2">
-                        <span className="w-2 h-2 bg-orange-400 rounded-full"></span>
-                        <span>{error}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        )}
-
-        {/* Submit Buttons */}
-        <div className="flex items-center justify-end space-x-4">
+        {/* Sticky action bar: always visible, shows what is still missing */}
+        <div className="sticky bottom-20 z-20 flex flex-col gap-3 rounded-2xl border bg-background/95 p-3 shadow-lift backdrop-blur sm:flex-row sm:items-center md:bottom-4">
+          <div className="min-w-0 flex-1 px-1 text-sm">
+            {isFormValid() ? (
+              <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700">
+                <Check className="h-4 w-4" /> Ready to create
+              </span>
+            ) : (
+              <span className="flex items-start gap-1.5 text-amber-700">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>Still needed: {getValidationErrors().join(', ')}</span>
+              </span>
+            )}
+          </div>
+          <div className="flex items-center justify-end gap-2">
           <Button 
             type="button" 
-            variant="outline"
+            variant="ghost"
             onClick={() => router.back()}
             disabled={isSubmitting}
           >
@@ -679,11 +724,13 @@ export function NewJobForm() {
           <Button 
             type="submit" 
             disabled={isSubmitting}
-            className={!isFormValid() && !isSubmitting ? 'bg-orange-500 hover:bg-orange-600' : ''}
+            size="lg"
+            className="h-11"
           >
             <Save className="h-4 w-4 mr-2" />
-            {isSubmitting ? 'Creating Job...' : !isFormValid() ? 'Complete Required Fields' : 'Create Job'}
+            {isSubmitting ? 'Creating Job...' : 'Create Job'}
           </Button>
+          </div>
         </div>
       </form>
 

@@ -2,7 +2,9 @@
 
 import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
-import { Plus } from 'lucide-react';
+import { Plus, Wrench } from 'lucide-react';
+import { PageHeader } from '@/components/layout/page-header';
+import { cn } from '@/lib/utils';
 import Link from 'next/link';
 import { getRepairJobs } from '@/lib/actions/repair-jobs';
 import { JobsTable } from '@/components/repairs/jobs-table';
@@ -65,42 +67,40 @@ export default function JobsPage() {
   }
 
   return (
-    <div className="flex flex-col gap-6 p-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">{getFilterTitle()}</h1>
-          <p className="text-muted-foreground">
-            {filteredJobs.length} of {jobs.length} total jobs
-          </p>
-        </div>
-        <Button asChild>
-          <Link href="/dashboard/jobs/new">
-            <Plus className="h-4 w-4 mr-2" />
-            New Job
-          </Link>
-        </Button>
-      </div>
+    <div className="flex flex-col gap-6">
+      <PageHeader
+        icon={Wrench}
+        title={getFilterTitle()}
+        description={`${filteredJobs.length} of ${jobs.length} total jobs`}
+        actions={
+          <Button asChild>
+            <Link href="/dashboard/jobs/new">
+              <Plus className="h-4 w-4 mr-2" />
+              New repair job
+            </Link>
+          </Button>
+        }
+      />
 
-      {/* Filter Buttons */}
-      <div className="flex gap-2">
-        <Button
-          variant={filter === 'unpaid' ? 'default' : 'outline'}
-          onClick={() => setFilter('unpaid')}
-        >
-          Unpaid Jobs
-        </Button>
-        <Button
-          variant={filter === 'paid' ? 'default' : 'outline'}
-          onClick={() => setFilter('paid')}
-        >
-          Paid Jobs
-        </Button>
-        <Button
-          variant={filter === 'ready' ? 'default' : 'outline'}
-          onClick={() => setFilter('ready')}
-        >
-          Ready for Pickup
-        </Button>
+      {/* Filter tabs */}
+      <div className="inline-flex w-fit rounded-xl border bg-muted/60 p-1">
+        {([
+          ['unpaid', 'Unpaid'],
+          ['paid', 'Paid'],
+          ['ready', 'Ready for Pickup'],
+        ] as const).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            onClick={() => setFilter(key)}
+            className={cn(
+              'rounded-lg px-3 py-1.5 text-sm font-medium transition-all',
+              filter === key ? 'bg-background text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
+            )}
+          >
+            {label}
+          </button>
+        ))}
       </div>
 
       <JobsTable jobs={filteredJobs} />
