@@ -18,13 +18,12 @@ export default async function ReceivePhonesPage() {
           <p className="text-sm text-muted-foreground">Pick catalog products and scan each phone&apos;s IMEI or serial. Each one becomes a stock unit.</p>
         </div>
       </div>
-      {catalog.length === 0 ? (
+      {catalog.length === 0 && (
         <p className="text-muted-foreground">
-          Your catalog is empty. <Link href="/dashboard/catalog/new" className="underline">Add a phone model</Link> first.
+          Your catalog is empty. Scan a box UPC below to add its phone model, or <Link href="/dashboard/catalog/new" className="underline">add a phone model</Link>.
         </p>
-      ) : (
-        <ReceiveForm catalog={catalog} suppliers={suppliers.filter(s => s.status !== 'inactive')} />
       )}
+      <ReceiveForm catalog={catalog} suppliers={suppliers.filter(s => s.status !== 'inactive')} />
     </div>
   );
 }

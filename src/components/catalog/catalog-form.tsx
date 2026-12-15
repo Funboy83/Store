@@ -28,7 +28,16 @@ function SubmitButton({ isEdit }: { isEdit: boolean }) {
   );
 }
 
-export function CatalogForm({ product }: { product?: CatalogProduct }) {
+type CatalogFormProps = {
+  product?: CatalogProduct;
+  /** Pre-fills the UPC, e.g. after scanning a box that isn't in the catalog yet. */
+  initialUpc?: string;
+  /** When set, called with the new/updated product id instead of going back to the catalog list. */
+  onSaved?: (id: string) => void;
+  onCancel?: () => void;
+};
+
+export function CatalogForm({ product, initialUpc, onSaved, onCancel }: CatalogFormProps) {
   const router = useRouter();
   const { toast } = useToast();
   const isEdit = !!product;
@@ -38,11 +47,14 @@ export function CatalogForm({ product }: { product?: CatalogProduct }) {
   useEffect(() => {
     if (state.success) {
       toast({ title: isEdit ? 'Product updated' : 'Product added', description: 'The phone catalog has been updated.' });
-      router.push('/dashboard/catalog');
+      const id = product?.id ?? state.id;
+      if (onSaved && id) onSaved(id);
+      else router.push('/dashboard/catalog');
     } else if (state.errors?._form) {
       toast({ title: 'Error', description: state.errors._form.join(', '), variant: 'destructive' });
     }
-  }, [state, router, toast, isEdit]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state]);
 
   const e = state.errors || {};
 
@@ -62,6 +74,16 @@ export function CatalogForm({ product }: { product?: CatalogProduct }) {
             <Label htmlFor="model">Model</Label>
             <Input id="model" name="model" placeholder="e.g. iPhone 15 Pro" defaultValue={product?.model} />
             {e.model && <p className="text-sm text-destructive">{e.model}</p>}
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="upc">UPC / barcode</Label>
+            <Input id="upc" name="upc" inputMode="numeric" placeholder="Scan the box barcode, e.g. 195950621426" defaultValue={product?.upc || initialUpc} />
+            {e.upc ? <p className="text-sm text-destructive">{e.upc}</p> : <p className="text-xs text-muted-foreground">Optional. Each UPC can belong to only one product.</p>}
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="partNumber">Part / model number</Label>
+            <Input id="partNumber" name="partNumber" placeholder="e.g. MG1D4LL/A" defaultValue={product?.partNumber} />
+            {e.partNumber ? <p className="text-sm text-destructive">{e.partNumber}</p> : <p className="text-xs text-muted-foreground">Optional. Unique per color and storage (not the shared &quot;Model A3260&quot;).</p>}
           </div>
           <AddableCombobox formControlName="storage" label="Storage" fetchOptions={getStorageOptions} addOption={addStorageOption} error={e.storage} defaultValue={product?.storage} />
           <AddableCombobox formControlName="color" label="Color" fetchOptions={getColorOptions} addOption={addColorOption} error={e.color} defaultValue={product?.color} />
@@ -87,7 +109,7 @@ export function CatalogForm({ product }: { product?: CatalogProduct }) {
           </div>
         </CardContent>
         <CardFooter className="flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={() => router.push('/dashboard/catalog')}>Cancel</Button>
+          <Button type="button" variant="ghost" onClick={() => (onCancel ? onCancel() : router.push('/dashboard/catalog'))}>Cancel</Button>
           <SubmitButton isEdit={isEdit} />
         </CardFooter>
       </Card>

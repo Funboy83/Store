@@ -31,16 +31,20 @@ import { Checkbox } from '../ui/checkbox';
 import { InvoicePreview } from './preview';
 import { Logo } from '../logo';
 import { normalizeImei } from '@/lib/imei';
+import { catalogDisplayName, findCatalogByCode } from '@/lib/catalog-utils';
+import type { CatalogProduct } from '@/lib/types';
 
 interface InvoiceFormProps {
   invoice?: InvoiceDetail;
   inventory: Product[];
   customers: Customer[];
+  /** Phone catalog, so scanning a box UPC or part number can find the phone. */
+  catalog?: CatalogProduct[];
 }
 
 const WALK_IN_CUSTOMER_ID = 'Aj0l1O2kJcvlF3J0uVMX';
 
-export function InvoiceForm({ invoice, inventory, customers }: InvoiceFormProps) {
+export function InvoiceForm({ invoice, inventory, customers, catalog = [] }: InvoiceFormProps) {
   const router = useRouter();
   const { toast } = useToast();
   const [isSaving, startSavingTransition] = useTransition();
@@ -181,7 +185,21 @@ export function InvoiceForm({ invoice, inventory, customers }: InvoiceFormProps)
         variant: 'destructive',
       });
     } else {
-      toast({ title: 'Not found', description: `No phone with IMEI/serial ${code} in inventory.`, variant: 'destructive' });
+      // Not an IMEI: maybe the box UPC or part number of a catalog product.
+      const product = findCatalogByCode(catalog, scanValue);
+      if (product) {
+        const units = sellableInventory.filter(p => p.catalogId === product.id);
+        const name = catalogDisplayName(product);
+        if (units.length === 1) {
+          handleAddItems(units);
+        } else if (units.length > 1) {
+          toast({ title: name, description: `${units.length} in stock. Scan the IMEI barcode on the box to pick which phone.` });
+        } else {
+          toast({ title: 'Not in stock', description: `No ${name} in stock to sell.`, variant: 'destructive' });
+        }
+      } else {
+        toast({ title: 'Not found', description: `No phone with IMEI/serial, UPC or part number ${code} in inventory.`, variant: 'destructive' });
+      }
     }
     setScanValue('');
   };
@@ -529,7 +547,7 @@ export function InvoiceForm({ invoice, inventory, customers }: InvoiceFormProps)
                         handleScanImei();
                       }
                     }}
-                    placeholder="Scan or type IMEI / serial, then Enter"
+                    placeholder="Scan IMEI / serial or box UPC, then Enter"
                     className="max-w-xs"
                     aria-label="Scan IMEI or serial"
                   />

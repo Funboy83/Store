@@ -2,6 +2,7 @@
 import { getInvoiceById } from "@/lib/actions/invoice";
 import { getInventory } from "@/lib/actions/inventory";
 import { getCustomers } from "@/lib/actions/customers";
+import { getCatalog } from "@/lib/actions/catalog";
 import { notFound } from 'next/navigation';
 import { InvoiceForm } from "@/components/invoices/invoice-form";
 import Link from "next/link";
@@ -10,10 +11,11 @@ import { ArrowLeft } from "lucide-react";
 
 export default async function EditInvoicePage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const [invoice, inventory, customers] = await Promise.all([
+  const [invoice, inventory, customers, catalog] = await Promise.all([
     getInvoiceById(id),
     getInventory(),
     getCustomers(),
+    getCatalog(),
   ]);
 
   if (!invoice) {
@@ -43,6 +45,7 @@ export default async function EditInvoicePage({ params }: { params: Promise<{ id
         invoice={invoice} 
         inventory={inventory} 
         customers={customers} 
+        catalog={catalog}
       />
     </div>
   );
