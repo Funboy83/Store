@@ -61,6 +61,7 @@ export function RefundWorkspace({ originalInvoice, customer, inventory }: Refund
       total: p.price,
       isCustom: false,
       inventoryId: p.id,
+      imei: p.imei,
     }));
     setExchangeItems(prev => [...prev, ...newItems]);
     setIsInventoryPickerOpen(false);

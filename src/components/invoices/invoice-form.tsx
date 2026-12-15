@@ -30,6 +30,7 @@ import { AddCustomerForm } from '../customers/add-customer-form';
 import { Checkbox } from '../ui/checkbox';
 import { InvoicePreview } from './preview';
 import { Logo } from '../logo';
+import { normalizeImei } from '@/lib/imei';
 
 interface InvoiceFormProps {
   invoice?: InvoiceDetail;
@@ -125,6 +126,8 @@ export function InvoiceForm({ invoice, inventory, customers }: InvoiceFormProps)
         unitPrice: product.price,
         total: product.price,
         isCustom: false,
+        inventoryId: product.id,
+        imei: product.imei,
       }));
       setItems(prev => [...prev, ...newItems]);
     }
@@ -152,6 +155,35 @@ export function InvoiceForm({ invoice, inventory, customers }: InvoiceFormProps)
         description: `All ${selectedProducts.length} selected item(s) are already in the invoice.`,
       });
     }
+  };
+
+  // Phones that can still be sold: in stock and not already on this invoice.
+  const sellableInventory = useMemo(() => {
+    const onInvoice = new Set(items.map(item => item.id));
+    return inventory.filter(p => p.status === 'Available' && !onInvoice.has(p.id));
+  }, [inventory, items]);
+
+  const [scanValue, setScanValue] = useState('');
+
+  const handleScanImei = () => {
+    const code = normalizeImei(scanValue);
+    if (!code) return;
+    const matches = inventory.filter(p => normalizeImei(p.imei) === code);
+    const available = matches.find(p => p.status === 'Available');
+    if (items.some(item => matches.some(p => p.id === item.id))) {
+      toast({ title: 'Already on invoice', description: `${code} is already on this invoice.` });
+    } else if (available) {
+      handleAddItems([available]);
+    } else if (matches.length > 0) {
+      toast({
+        title: 'Not in stock',
+        description: `${code} is ${matches[0].status.toLowerCase()} and can't be sold.`,
+        variant: 'destructive',
+      });
+    } else {
+      toast({ title: 'Not found', description: `No phone with IMEI/serial ${code} in inventory.`, variant: 'destructive' });
+    }
+    setScanValue('');
   };
 
   const handleAddCustomItem = () => {
@@ -488,6 +520,21 @@ export function InvoiceForm({ invoice, inventory, customers }: InvoiceFormProps)
                 </div>
 
                 <div className="flex items-center gap-2">
+                  <Input
+                    value={scanValue}
+                    onChange={e => setScanValue(e.target.value)}
+                    onKeyDown={e => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleScanImei();
+                      }
+                    }}
+                    placeholder="Scan or type IMEI / serial, then Enter"
+                    className="max-w-xs"
+                    aria-label="Scan IMEI or serial"
+                  />
+                </div>
+                <div className="flex items-center gap-2">
                   <ServicePicker onServiceAdd={handleAddService} />
                   <Button variant="outline" onClick={handleAddCustomItem}><Plus className="mr-2 h-4 w-4" /> Add custom item</Button>
                   <DropdownMenu>
@@ -602,7 +649,7 @@ export function InvoiceForm({ invoice, inventory, customers }: InvoiceFormProps)
       <InventoryPicker
         isOpen={isPickerOpen}
         onOpenChange={setIsPickerOpen}
-        inventory={inventory}
+        inventory={sellableInventory}
         onAddItems={handleAddItems}
       />
       <AddCustomerForm isOpen={isAddCustomerOpen} onOpenChange={setIsAddCustomerOpen} />

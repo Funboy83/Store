@@ -15,6 +15,9 @@ import { AddableCombobox } from '@/components/inventory/addable-combobox';
 import { getBrandOptions, addBrandOption } from '@/lib/actions/options';
 import { addCustomer } from '@/lib/actions/customers';
 import { createRepairJob } from '@/lib/actions/repair-jobs';
+import { getWarrantiesForImei } from '@/lib/actions/warranties';
+import { warrantyState, daysLeft } from '@/lib/warranty-utils';
+import { normalizeImei, isValidImeiOrSerial } from '@/lib/imei';
 
 import { 
   getCustomerSuggestions, 
@@ -65,6 +68,22 @@ export function NewJobForm() {
   const [deviceModel, setDeviceModel] = useState('');
   const [imei, setImei] = useState('');
   const [serialNumber, setSerialNumber] = useState('');
+  const [warrantyNote, setWarrantyNote] = useState<string | null>(null);
+
+  // Show whether this phone was sold by the store and is still under warranty
+  const checkWarranty = async (...codes: string[]) => {
+    const valid = [...new Set(codes.map(normalizeImei).filter(isValidImeiOrSerial))];
+    if (valid.length === 0) { setWarrantyNote(null); return; }
+    const warranties = await getWarrantiesForImei(valid);
+    const w = warranties.find(x => x.status === 'active') || warranties[0];
+    if (!w) { setWarrantyNote('No store warranty found for this device.'); return; }
+    const state = warrantyState(w);
+    setWarrantyNote(
+      state === 'Active' || state === 'Expiring soon'
+        ? `Under store warranty until ${w.endDate} (${daysLeft(w.endDate)} days left). Sold to ${w.customerName}${w.invoiceNumber ? ` on ${w.invoiceNumber}` : ''}.`
+        : `Store warranty ${state.toLowerCase()} (ended ${w.endDate}).`
+    );
+  };
   const [problemDescription, setProblemDescription] = useState('');
   const [estimatedCost, setEstimatedCost] = useState('');
   const [selectedConditions, setSelectedConditions] = useState<DeviceCondition[]>([]);
@@ -530,8 +549,10 @@ export function NewJobForm() {
                   id="imei"
                   value={imei}
                   onChange={(e) => handleImeiChange(e.target.value)}
+                  onBlur={() => checkWarranty(imei, serialNumber)}
                   placeholder="123456789012345 (Optional)"
                 />
+                {warrantyNote && <p className="text-sm text-muted-foreground">{warrantyNote}</p>}
               </div>
               <div className="space-y-2">
                 <Label htmlFor="serialNumber">Serial Number (Optional)</Label>
@@ -539,6 +560,7 @@ export function NewJobForm() {
                   id="serialNumber"
                   value={serialNumber}
                   onChange={(e) => setSerialNumber(e.target.value)}
+                  onBlur={() => checkWarranty(imei, serialNumber)}
                   placeholder="ABCD123456"
                 />
               </div>

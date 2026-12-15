@@ -27,6 +27,7 @@ interface AddableComboboxProps {
   addOption: (value: string) => Promise<{ success: boolean; error?: string }>;
   error?: string[];
   onChange?: (value: string) => void;
+  defaultValue?: string;
 }
 
 const ADD_NEW_VALUE = '__add_new__';
@@ -38,10 +39,11 @@ export function AddableCombobox({
   addOption,
   error,
   onChange,
+  defaultValue,
 }: AddableComboboxProps) {
   const { toast } = useToast();
   const [options, setOptions] = useState<string[]>([]);
-  const [selectedValue, setSelectedValue] = useState('');
+  const [selectedValue, setSelectedValue] = useState(defaultValue || '');
   const [isLoading, setIsLoading] = useState(true);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [newItemValue, setNewItemValue] = useState('');
@@ -59,7 +61,7 @@ export function AddableCombobox({
   }, []);
 
   const comboboxOptions = useMemo(() => {
-    const uniqueOptions = [...new Set(options)]; // Ensure options are unique
+    const uniqueOptions = [...new Set(selectedValue ? [...options, selectedValue] : options)]; // Ensure options are unique
     const opts = uniqueOptions.map(opt => ({ value: opt, label: opt }));
     opts.push({ value: ADD_NEW_VALUE, label: `+ Add New ${label}...` });
     return opts;
