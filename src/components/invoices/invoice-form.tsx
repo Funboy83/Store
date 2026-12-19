@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { X, Plus, CalendarIcon, Loader2, UserPlus, History, Eye } from 'lucide-react';
+import { X, Plus, CalendarIcon, Loader2, History, Eye } from 'lucide-react';
 import { Separator } from '@/components/ui/separator';
 import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
@@ -18,7 +18,6 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Calendar } from '@/components/ui/calendar';
 import { format, parseISO } from 'date-fns';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { InventoryPicker } from './inventory-picker';
 import { ServicePicker } from './service-picker';
@@ -26,7 +25,7 @@ import { Product, Customer, InvoiceItem, InvoiceDetail, Invoice, Service } from 
 import { cn } from '@/lib/utils';
 import { useToast } from '@/hooks/use-toast';
 import { getLatestInvoiceNumber, sendInvoice, updateInvoice } from '@/lib/actions/invoice';
-import { AddCustomerForm } from '../customers/add-customer-form';
+import { CustomerPicker } from '@/components/shared/party-pickers';
 import { Checkbox } from '../ui/checkbox';
 import { InvoicePreview } from './preview';
 import { Logo } from '../logo';
@@ -44,7 +43,8 @@ interface InvoiceFormProps {
 
 const WALK_IN_CUSTOMER_ID = 'Aj0l1O2kJcvlF3J0uVMX';
 
-export function InvoiceForm({ invoice, inventory, customers, catalog = [] }: InvoiceFormProps) {
+export function InvoiceForm({ invoice, inventory, customers: initialCustomers, catalog = [] }: InvoiceFormProps) {
+  const [customers, setCustomers] = useState<Customer[]>(initialCustomers);
   const router = useRouter();
   const { toast } = useToast();
   const [isSaving, startSavingTransition] = useTransition();
@@ -68,7 +68,6 @@ export function InvoiceForm({ invoice, inventory, customers, catalog = [] }: Inv
   
   const [dueDate, setDueDate] = useState<Date | undefined>(invoice?.dueDate ? parseISO(invoice.dueDate) : new Date());
   const [isPickerOpen, setIsPickerOpen] = useState(false);
-  const [isAddCustomerOpen, setIsAddCustomerOpen] = useState(false);
   const [invoiceNumber, setInvoiceNumber] = useState<string>(invoice?.invoiceNumber || '...');
 
   const calculateInitialPercentage = (value: number, subtotal: number) => {
@@ -96,7 +95,13 @@ export function InvoiceForm({ invoice, inventory, customers, catalog = [] }: Inv
   }, [isEditMode]);
 
   const displayCustomers = useMemo(() => {
-    return customers.filter(c => c.id !== WALK_IN_CUSTOMER_ID);
+    const list = customers.filter(c => c.id !== WALK_IN_CUSTOMER_ID);
+    // When editing, the invoice's customer may not be in the list (e.g. inactive); keep it pickable
+    if (selectedCustomer && selectedCustomer.id !== WALK_IN_CUSTOMER_ID && !list.some(c => c.id === selectedCustomer.id)) {
+      list.push(selectedCustomer);
+    }
+    return list;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [customers]);
 
   useEffect(() => {
@@ -113,7 +118,9 @@ export function InvoiceForm({ invoice, inventory, customers, catalog = [] }: Inv
 
 
   const handleSelectCustomer = (customerId: string) => {
-    setSelectedCustomer(customers.find(c => c.id === customerId));
+    const found = displayCustomers.find(c => c.id === customerId) ?? customers.find(c => c.id === customerId);
+    // A customer just added from the pop-up is already selected but may not be in this render's list yet
+    setSelectedCustomer(prev => found ?? (prev?.id === customerId ? prev : undefined));
   };
   
   const handleAddItems = (selectedProducts: Product[]) => {
@@ -408,7 +415,7 @@ export function InvoiceForm({ invoice, inventory, customers, catalog = [] }: Inv
             <CardContent className="space-y-6">
               <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                      <Label>Bill to</Label>
+                      <Label htmlFor="bill-to">Bill to</Label>
                       <div className="flex items-center space-x-2">
                         <Switch id="walk-in-switch" checked={isWalkIn} onCheckedChange={setIsWalkIn} />
                         <Label htmlFor="walk-in-switch">Walk-in Customer</Label>
@@ -416,44 +423,28 @@ export function InvoiceForm({ invoice, inventory, customers, catalog = [] }: Inv
                   </div>
                   
                   <div className="flex items-center gap-2">
-                    <Select onValueChange={handleSelectCustomer} value={selectedCustomer?.id} disabled={isWalkIn}>
-                    <SelectTrigger className="h-14">
-                        <SelectValue asChild>
-                        {selectedCustomer && !isWalkIn ? (
-                            <div className="flex items-center gap-3">
-                            <Avatar>
-                                <AvatarFallback>{selectedCustomer.name.charAt(0)}</AvatarFallback>
-                            </Avatar>
-                            <div>
-                                <p className="font-medium">{selectedCustomer.name}</p>
-                                <p className="text-sm text-muted-foreground">{selectedCustomer.email}</p>
-                            </div>
-                            </div>
-                        ) : (
-                            <span>Select a customer</span>
-                        )}
-                        </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                        {displayCustomers.map(customer => (
-                        <SelectItem key={customer.id} value={customer.id}>
-                            <div className="flex items-center gap-3">
-                            <Avatar>
-                                <AvatarFallback>{customer.name.charAt(0)}</AvatarFallback>
-                            </Avatar>
-                            <div>
-                                <p>{customer.name}</p>
-                                <p className="text-sm text-muted-foreground">{customer.email}</p>
-                            </div>
-                            </div>
-                        </SelectItem>
-                        ))}
-                    </SelectContent>
-                    </Select>
-                    <Button variant="outline" size="icon" onClick={() => setIsAddCustomerOpen(true)} disabled={isWalkIn}>
-                        <UserPlus className="h-5 w-5" />
-                        <span className="sr-only">Add New Customer</span>
-                    </Button>
+                    <CustomerPicker
+                      id="bill-to"
+                      customers={displayCustomers}
+                      value={isWalkIn ? undefined : selectedCustomer?.id}
+                      onChange={handleSelectCustomer}
+                      onCreated={c => {
+                        setCustomers(prev => [...prev, c]);
+                        setSelectedCustomer(c);
+                      }}
+                      disabled={isWalkIn}
+                      renderSelected={item => (
+                        <span className="flex items-center gap-3">
+                          <Avatar className="h-8 w-8">
+                            <AvatarFallback>{item.name.charAt(0)}</AvatarFallback>
+                          </Avatar>
+                          <span className="min-w-0">
+                            <span className="block truncate font-medium text-foreground">{item.name}</span>
+                            {item.subtitle && <span className="block truncate text-xs text-muted-foreground">{item.subtitle}</span>}
+                          </span>
+                        </span>
+                      )}
+                    />
                   </div>
                   
                   {isWalkIn && (
@@ -670,7 +661,6 @@ export function InvoiceForm({ invoice, inventory, customers, catalog = [] }: Inv
         inventory={sellableInventory}
         onAddItems={handleAddItems}
       />
-      <AddCustomerForm isOpen={isAddCustomerOpen} onOpenChange={setIsAddCustomerOpen} />
     </div>
   );
 }

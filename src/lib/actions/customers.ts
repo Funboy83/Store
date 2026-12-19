@@ -109,6 +109,65 @@ export async function addCustomer(prevState: any, formData: FormData) {
   }
 }
 
+const QuickCustomerSchema = z.object({
+  name: z.string().trim().min(2, { message: 'Name must be at least 2 characters.' }),
+  phone: z.string().trim().optional().or(z.literal('')),
+  email: z.string().trim().email({ message: 'Invalid email address.' }).optional().or(z.literal('')),
+});
+
+/**
+ * Small "add customer" used from the pop-up on the Sell screen. Only the name is
+ * required so a sale is never held up; returns the new customer so it can be
+ * selected straight away.
+ */
+export async function quickAddCustomer(input: {
+  name: string;
+  phone?: string;
+  email?: string;
+}): Promise<{ success: true; customer: Customer } | { success: false; error: string }> {
+  const parsed = QuickCustomerSchema.safeParse(input);
+  if (!parsed.success) {
+    return { success: false, error: parsed.error.errors.map(e => e.message).join(' ') };
+  }
+  if (!isConfigured) {
+    return { success: false, error: 'Firebase is not configured.' };
+  }
+
+  try {
+    const { name, phone = '', email = '' } = parsed.data;
+    const dataDocRef = doc(db, DATA_PATH);
+    const ref = await addDoc(collection(dataDocRef, CUSTOMERS_COLLECTION), {
+      name,
+      phone,
+      email,
+      debt: 0,
+      status: 'active',
+      customerType: 'retail',
+      createdAt: serverTimestamp(),
+    });
+    revalidatePath('/dashboard/customers');
+    revalidatePath('/dashboard/invoices/create');
+    return {
+      success: true,
+      customer: {
+        id: ref.id,
+        name,
+        phone,
+        email,
+        createdAt: new Date().toISOString(),
+        totalInvoices: 0,
+        totalSpent: 0,
+        debt: 0,
+        status: 'active',
+        customerType: 'retail',
+      },
+    };
+  } catch (error) {
+    console.error('Error adding customer:', error);
+    return { success: false, error: 'Failed to add customer.' };
+  }
+}
+
 export async function getCustomerDetails(id: string): Promise<{ customer: Customer; invoices: InvoiceDetail[] } | null> {
   if (!isConfigured) {
     return null;
