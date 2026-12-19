@@ -97,6 +97,7 @@ export async function createSupplier(supplierData: {
     revalidatePath('/dashboard/suppliers');
     revalidatePath('/dashboard/parts/new');
     revalidatePath('/dashboard/parts');
+    revalidatePath('/dashboard/inventory/receive');
     
     return { success: true, supplierId: docRef.id };
   } catch (error) {

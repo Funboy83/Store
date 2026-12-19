@@ -12,9 +12,9 @@ import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Combobox } from '@/components/ui/combobox';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { SupplierPicker } from '@/components/shared/party-pickers';
 import { AddableCombobox } from '@/components/inventory/addable-combobox';
 import { CatalogForm } from '@/components/catalog/catalog-form';
 import { useToast } from '@/hooks/use-toast';
@@ -50,7 +50,8 @@ const newLine = (product?: CatalogProduct): Line => ({
   scan: '',
 });
 
-export function ReceiveForm({ catalog, suppliers }: { catalog: CatalogProduct[]; suppliers: Supplier[] }) {
+export function ReceiveForm({ catalog, suppliers: initialSuppliers }: { catalog: CatalogProduct[]; suppliers: Supplier[] }) {
+  const [suppliers, setSuppliers] = useState<Supplier[]>(initialSuppliers);
   const router = useRouter();
   const { toast } = useToast();
   const [isSaving, startSaving] = useTransition();
@@ -238,18 +239,16 @@ export function ReceiveForm({ catalog, suppliers }: { catalog: CatalogProduct[];
           <CardHeader>
             <CardTitle>Receipt details</CardTitle>
           </CardHeader>
-          <CardContent className="grid gap-4 sm:grid-cols-3">
+          <CardContent className="grid gap-4 sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)]">
             <div className="space-y-2">
-              <Label>Supplier</Label>
-              <Select value={supplierId} onValueChange={setSupplierId}>
-                <SelectTrigger><SelectValue placeholder={suppliers.length ? 'Select supplier' : 'No suppliers yet'} /></SelectTrigger>
-                <SelectContent>
-                  {suppliers.map(s => <SelectItem key={s.id} value={s.id}>{s.name}</SelectItem>)}
-                </SelectContent>
-              </Select>
-              {suppliers.length === 0 && (
-                <p className="text-xs text-muted-foreground">Add one under <Link href="/dashboard/suppliers" className="underline">Suppliers</Link>.</p>
-              )}
+              <Label htmlFor="supplier">Supplier</Label>
+              <SupplierPicker
+                id="supplier"
+                suppliers={suppliers}
+                value={supplierId}
+                onChange={setSupplierId}
+                onCreated={s => setSuppliers(prev => [...prev, s])}
+              />
             </div>
             <div className="space-y-2">
               <Label htmlFor="date">Date</Label>
