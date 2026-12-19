@@ -51,24 +51,67 @@ export async function checkImeiExists(rawImei: string): Promise<boolean> {
   }
 }
 
-export async function getInventory(): Promise<Product[]> {
+const INVOICES_COLLECTION = 'invoices';
+
+function toIso(value: any): string | undefined {
+  const d = value?.toDate?.() ?? (typeof value === 'string' ? new Date(value) : undefined);
+  return d && !isNaN(d.getTime()) ? d.toISOString() : undefined;
+}
+
+/**
+ * Adds the sale date, invoice and customer to each sold phone.
+ * Uses the latest 'Sold' history record per phone (voided sales are marked 'Voided' there, so they drop out).
+ */
+async function attachSaleInfo(products: Product[]): Promise<Product[]> {
+  const soldIds = new Set(products.filter(p => p.status === 'Sold').map(p => p.id));
+  if (soldIds.size === 0) return products;
+
+  const dataDocRef = doc(db, DATA_PATH);
+  const historySnap = await getDocs(query(collection(dataDocRef, INVENTORY_HISTORY_COLLECTION), where('status', '==', 'Sold')));
+
+  const latestSale = new Map<string, { at?: string; invoiceId?: string; customerName?: string }>();
+  for (const d of historySnap.docs) {
+    const h = d.data();
+    if (!h.id || !soldIds.has(h.id)) continue;
+    const at = toIso(h.movedAt);
+    const prev = latestSale.get(h.id);
+    if (!prev || (at && (!prev.at || at > prev.at))) {
+      latestSale.set(h.id, { at, invoiceId: h.invoiceId, customerName: h.customerName });
+    }
+  }
+
+  const invoiceIds = [...new Set([...latestSale.values()].map(s => s.invoiceId).filter(Boolean) as string[])];
+  const invoiceSnaps = await Promise.all(invoiceIds.map(id => getDoc(doc(dataDocRef, `${INVOICES_COLLECTION}/${id}`))));
+  const invoiceNumbers = new Map<string, string>();
+  invoiceSnaps.forEach(snap => {
+    if (snap.exists() && snap.data().invoiceNumber) invoiceNumbers.set(snap.id, String(snap.data().invoiceNumber));
+  });
+
+  return products.map(p => {
+    const sale = latestSale.get(p.id);
+    if (!sale) return p;
+    return {
+      ...p,
+      soldAt: sale.at,
+      soldInvoiceId: sale.invoiceId,
+      soldInvoiceNumber: sale.invoiceId ? invoiceNumbers.get(sale.invoiceId) : undefined,
+      soldTo: sale.customerName,
+    };
+  });
+}
+
+export async function getInventory(options?: { withSaleInfo?: boolean }): Promise<Product[]> {
   if (!isConfigured) {
     console.log('Firebase not configured, returning mock data.');
     return Promise.resolve(MOCK_PRODUCTS);
   }
 
   try {
-    console.log('🔍 Fetching inventory from path:', DATA_PATH);
     const dataDocRef = doc(db, DATA_PATH);
     const inventoryCollectionRef = collection(dataDocRef, INVENTORY_COLLECTION);
     const snapshot = await getDocs(inventoryCollectionRef);
-    
-    console.log('📦 Found inventory items:', snapshot.docs.length);
-    snapshot.docs.forEach((doc, index) => {
-      console.log(`📱 Item ${index + 1}:`, doc.id, doc.data().brand, doc.data().model, doc.data().imei);
-    });
-    
-    return snapshot.docs.map(doc => {
+
+    const products = snapshot.docs.map(doc => {
       const data = doc.data();
       return { 
         id: doc.id, 
@@ -77,6 +120,14 @@ export async function getInventory(): Promise<Product[]> {
         updatedAt: data.updatedAt?.toDate?.()?.toISOString() || new Date().toISOString(),
       } as Product
     });
+
+    if (!options?.withSaleInfo) return products;
+    try {
+      return await attachSaleInfo(products);
+    } catch (error) {
+      console.error('Error loading sale info for sold phones:', error);
+      return products;
+    }
   } catch (error) {
     console.error('Error fetching inventory:', error);
     return MOCK_PRODUCTS;

@@ -35,6 +35,11 @@ export type Product = {
   supplierName?: string;
   receiptId?: string;
   receiptNumber?: string;
+  // Filled in by getInventory({ withSaleInfo: true }) for sold phones, from the sale's history record
+  soldAt?: string; // ISO time of the sale
+  soldInvoiceId?: string;
+  soldInvoiceNumber?: string;
+  soldTo?: string; // customer name
   createdAt: string; 
   updatedAt: string;
 };

@@ -43,6 +43,8 @@ interface DataTableProps<TData, TValue> {
   onRowSelectionChange?: React.Dispatch<React.SetStateAction<RowSelectionState>>
   onRowClick?: (row: TData) => void;
   hideActions?: boolean;
+  /** Replaces the built-in search box, e.g. with page-specific filters */
+  toolbar?: React.ReactNode;
 }
 
 export function DataTable<TData, TValue>({
@@ -52,6 +54,7 @@ export function DataTable<TData, TValue>({
   onRowSelectionChange,
   onRowClick,
   hideActions,
+  toolbar,
 }: DataTableProps<TData, TValue>) {
   const [sorting, setSorting] = React.useState<SortingState>([])
   const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>([])
@@ -88,15 +91,15 @@ export function DataTable<TData, TValue>({
 
   return (
     <div className="w-full h-full flex flex-col">
-      <div className="flex items-center py-4">
-        <Input
+      <div className="flex flex-wrap items-center gap-2 py-4">
+        {toolbar ?? <Input
           placeholder="Search all fields..."
           value={globalFilter ?? ""}
           onChange={(event) =>
             setGlobalFilter(event.target.value)
           }
           className="max-w-sm bg-card"
-        />
+        />}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <Button variant="outline" className="ml-auto bg-card">

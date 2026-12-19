@@ -2,6 +2,7 @@
 "use client"
 
 import { ColumnDef } from "@tanstack/react-table"
+import Link from "next/link"
 import { MoreHorizontal } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 
@@ -85,6 +86,33 @@ export const columns: ColumnDef<Product>[] = [
         </div>
       )
     }
+  },
+  {
+    id: "sold",
+    accessorFn: (p) => p.soldAt ?? "",
+    header: "Sold",
+    cell: ({ row }) => {
+      const p = row.original
+      if (p.status !== "Sold") return <span className="text-muted-foreground">—</span>
+      const date = p.soldAt
+        ? new Date(p.soldAt).toLocaleDateString("en-US", { year: "numeric", month: "numeric", day: "numeric" })
+        : "Date unknown"
+      return (
+        <div className="whitespace-nowrap">
+          <div>{date}</div>
+          {p.soldInvoiceId ? (
+            <Link
+              href={`/dashboard/invoices/${p.soldInvoiceId}`}
+              className="text-xs font-medium text-primary hover:underline"
+              onClick={(e) => e.stopPropagation()}
+            >
+              Invoice {p.soldInvoiceNumber ? `#${p.soldInvoiceNumber}` : ""}
+            </Link>
+          ) : null}
+          {p.soldTo && <div className="text-xs text-muted-foreground">{p.soldTo}</div>}
+        </div>
+      )
+    },
   },
   {
     accessorKey: "storage",
