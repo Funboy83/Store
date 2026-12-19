@@ -1,20 +1,19 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, useTransition } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { format } from 'date-fns';
-import { Plus, Trash2, X, Loader2, ScanBarcode } from 'lucide-react';
+import { Plus, Trash2, X, Loader2, ScanBarcode, ChevronDown, AlertCircle } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { Combobox } from '@/components/ui/combobox';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { SupplierPicker } from '@/components/shared/party-pickers';
+import { QuickPicker, type QuickPickerItem } from '@/components/shared/quick-picker';
 import { AddableCombobox } from '@/components/inventory/addable-combobox';
 import { CatalogForm } from '@/components/catalog/catalog-form';
 import { useToast } from '@/hooks/use-toast';
@@ -34,6 +33,17 @@ type Line = {
   battery: string;
   imeis: string[];
   scan: string;
+};
+
+type NewProductDraft = { key: string; upc?: string; model?: string; partNumber?: string; fromScan: boolean };
+
+/** Works out whether typed text is a box UPC, a part number (MG1D4LL/A) or a model name. */
+const draftFromText = (text: string): NewProductDraft => {
+  const t = text.trim();
+  const key = `${Date.now()}`;
+  if (t && looksLikeUpc(t)) return { key, upc: normalizeUpc(t), fromScan: true };
+  if (/^[A-Z0-9]{4,}\/[A-Z]$/i.test(t)) return { key, partNumber: t.toUpperCase(), fromScan: false };
+  return { key, model: t || undefined, fromScan: false };
 };
 
 const money = (n: number) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n);
@@ -65,17 +75,36 @@ export function ReceiveForm({ catalog, suppliers: initialSuppliers }: { catalog:
   const [inStock, setInStock] = useState<Set<string>>(new Set());
   const [serverErrors, setServerErrors] = useState<string[]>([]);
   const [boxScan, setBoxScan] = useState('');
-  const [newProductUpc, setNewProductUpc] = useState<string | null>(null);
+  /** Open "new phone model" pop-up: what to pre-fill, and which line gets the new model */
+  const [newProduct, setNewProduct] = useState<NewProductDraft | null>(null);
+  const [pendingLineKey, setPendingLineKey] = useState<string | null>(null);
   const [pendingProductId, setPendingProductId] = useState<string | null>(null);
   const [focusLineKey, setFocusLineKey] = useState<string | null>(null);
+  /** Only one product line is open for editing at a time; the rest show as one-line summaries */
+  const [openKey, setOpenKey] = useState<string | null>('line-0');
   const imeiInputs = useRef(new Map<string, HTMLTextAreaElement>());
 
-  const activeCatalog = useMemo(() => catalog.filter(p => p.active), [catalog]);
   const catalogById = useMemo(() => new Map(catalog.map(p => [p.id, p])), [catalog]);
-  const productOptions = useMemo(
-    () => activeCatalog.map(p => ({ value: p.id, label: `${catalogDisplayName(p)}${p.partNumber ? ` · ${p.partNumber}` : ''} (in stock: ${p.inStock || 0})` })),
-    [activeCatalog]
+  const usedIds = lines.map(l => l.catalogId).join(',');
+  const productItems: QuickPickerItem[] = useMemo(
+    () =>
+      catalog
+        // Hidden models stay pickable on a line that already has them (e.g. picked by scanning)
+        .filter(p => p.active || usedIds.split(',').includes(p.id))
+        .map(p => ({
+          id: p.id,
+          name: catalogDisplayName(p),
+          extra: [p.partNumber, p.upc, p.carrier],
+          subtitle: [p.partNumber, `in stock: ${p.inStock || 0}`].filter(Boolean).join(' · '),
+        })),
+    [catalog, usedIds]
   );
+
+  /** Opens the "new phone model" pop-up, pre-filled from what was typed or scanned. */
+  const openNewProduct = (typed: string, lineKey?: string) => {
+    setNewProduct(draftFromText(typed));
+    setPendingLineKey(lineKey ?? null);
+  };
 
   const allImeis = lines.flatMap(l => l.imeis);
   const imeiCounts = useMemo(() => {
@@ -127,7 +156,7 @@ export function ReceiveForm({ catalog, suppliers: initialSuppliers }: { catalog:
       return true;
     }
     if (looksLikeUpc(code)) {
-      setNewProductUpc(normalizeUpc(code));
+      openNewProduct(code);
       return true;
     }
     return false;
@@ -145,13 +174,17 @@ export function ReceiveForm({ catalog, suppliers: initialSuppliers }: { catalog:
   // Move the cursor to the IMEI box of the line that just got a product.
   useEffect(() => {
     if (!focusLineKey) return;
+    if (openKey !== focusLineKey) {
+      setOpenKey(focusLineKey);
+      return;
+    }
     const el = imeiInputs.current.get(focusLineKey);
     if (el && !el.disabled) {
       el.focus();
       el.scrollIntoView({ block: 'center', behavior: 'smooth' });
       setFocusLineKey(null);
     }
-  }, [focusLineKey, lines]);
+  }, [focusLineKey, lines, openKey]);
 
   // After creating a product from an unknown UPC, pick it as soon as the refreshed catalog has it.
   useEffect(() => {
@@ -159,7 +192,14 @@ export function ReceiveForm({ catalog, suppliers: initialSuppliers }: { catalog:
     const product = catalogById.get(pendingProductId);
     if (product) {
       setPendingProductId(null);
-      pickProduct(product);
+      const lineKey = pendingLineKey;
+      setPendingLineKey(null);
+      if (lineKey && lines.some(l => l.key === lineKey)) {
+        selectProduct(lineKey, product.id);
+        setFocusLineKey(lineKey);
+      } else {
+        pickProduct(product);
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingProductId, catalogById]);
@@ -286,62 +326,125 @@ export function ReceiveForm({ catalog, suppliers: initialSuppliers }: { catalog:
           </CardContent>
         </Card>
 
+        <div className="space-y-2">
+          <div className="flex items-center justify-between px-1">
+            <h2 className="text-sm font-semibold">Products ({lines.length})</h2>
+            {lines.length > 1 && (
+              <span className="text-xs text-muted-foreground">Click a row to edit it</span>
+            )}
+          </div>
         {lines.map((line, index) => {
           const product = catalogById.get(line.catalogId);
-          return (
-            <Card key={line.key}>
-              <CardHeader className="flex flex-row items-start justify-between space-y-0">
-                <div>
-                  <CardTitle className="text-base">Product {index + 1}</CardTitle>
-                  <CardDescription>
-                    {product ? `${line.imeis.length} phone(s)` : 'Pick a phone model from the catalog.'}
-                  </CardDescription>
-                </div>
+          const isOpen = openKey === line.key;
+          const hasBad = line.imeis.some(i => (imeiCounts.get(i) || 0) > 1 || inStock.has(i));
+          const lineCost = (parseFloat(line.unitCost) || 0) * line.imeis.length;
+          const warn = !line.catalogId ? 'No model' : line.imeis.length === 0 ? 'No IMEI' : hasBad ? 'IMEI problem' : '';
+
+          if (!isOpen) {
+            return (
+              <div
+                key={line.key}
+                role="button"
+                tabIndex={0}
+                onClick={() => setOpenKey(line.key)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    setOpenKey(line.key);
+                  }
+                }}
+                className="flex cursor-pointer items-center gap-3 rounded-lg border bg-card px-3 py-2 text-sm shadow-sm transition-colors hover:bg-muted/50"
+              >
+                <span className="w-6 shrink-0 text-xs font-medium text-muted-foreground">#{index + 1}</span>
+                <span className="min-w-0 flex-1 truncate font-medium">
+                  {product ? catalogDisplayName(product) : <span className="text-muted-foreground">Pick a phone model</span>}
+                </span>
+                {warn && (
+                  <span className="flex shrink-0 items-center gap-1 text-xs text-destructive">
+                    <AlertCircle className="h-3.5 w-3.5" /> {warn}
+                  </span>
+                )}
+                <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
+                  {[line.grade, line.condition].filter(Boolean).join(' · ')}
+                </span>
+                <Badge variant="secondary" className="shrink-0 tabular-nums">{line.imeis.length} pcs</Badge>
+                <span className="w-20 shrink-0 text-right tabular-nums">{money(lineCost)}</span>
                 {lines.length > 1 && (
-                  <Button variant="ghost" size="icon" onClick={() => setLines(prev => prev.filter(l => l.key !== line.key))} aria-label="Remove product">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-7 w-7 shrink-0"
+                    onClick={e => {
+                      e.stopPropagation();
+                      setLines(prev => prev.filter(l => l.key !== line.key));
+                    }}
+                    aria-label={`Remove product ${index + 1}`}
+                  >
                     <Trash2 className="h-4 w-4" />
                   </Button>
                 )}
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="space-y-2">
-                  <Label>Catalog product</Label>
-                  <Combobox
-                    options={productOptions}
+              </div>
+            );
+          }
+
+          return (
+            <div key={line.key} className="space-y-3 rounded-lg border-2 border-primary/40 bg-card p-3 shadow-sm">
+              <div className="flex items-center gap-2">
+                <span className="w-6 shrink-0 text-xs font-medium text-muted-foreground">#{index + 1}</span>
+                <div className="min-w-0 flex-1">
+                  <QuickPicker
+                    id={`product-${line.key}`}
+                    items={productItems}
                     value={line.catalogId}
                     onChange={v => selectProduct(line.key, v)}
-                    placeholder="Select product..."
-                    searchPlaceholder="Search catalog..."
-                    emptyPlaceholder="Not in catalog. Add it first."
+                    noun="phone model"
+                    placeholder="Search phone model..."
+                    searchPlaceholder="Type model, part number or UPC"
+                    onAddNew={typed => openNewProduct(typed, line.key)}
                   />
                 </div>
-                <div className="grid gap-4 sm:grid-cols-5">
-                  <div className="space-y-2">
-                    <Label>Cost each</Label>
-                    <Input type="number" step="0.01" min="0" value={line.unitCost} onChange={e => updateLine(line.key, { unitCost: e.target.value })} />
-                  </div>
-                  <div className="space-y-2">
-                    <Label>Sale price</Label>
-                    <Input type="number" step="0.01" min="0" value={line.price} onChange={e => updateLine(line.key, { price: e.target.value })} />
-                  </div>
-                  <AddableCombobox formControlName={`grade-${line.key}`} label="Grade" fetchOptions={getGradeOptions} addOption={addGradeOption} defaultValue={line.grade} onChange={v => updateLine(line.key, { grade: v })} />
-                  <AddableCombobox formControlName={`condition-${line.key}`} label="Condition" fetchOptions={getConditionOptions} addOption={addConditionOption} defaultValue={line.condition} onChange={v => updateLine(line.key, { condition: v })} />
-                  <div className="space-y-2">
-                    <Label>Battery %</Label>
-                    <Input type="number" min="0" max="100" value={line.battery} onChange={e => updateLine(line.key, { battery: e.target.value })} />
-                  </div>
+                {lines.length > 1 && (
+                  <>
+                    <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" onClick={() => setOpenKey(null)} aria-label="Collapse">
+                      <ChevronDown className="h-4 w-4 rotate-180" />
+                    </Button>
+                    <Button variant="ghost" size="icon" className="h-8 w-8 shrink-0" onClick={() => setLines(prev => prev.filter(l => l.key !== line.key))} aria-label="Remove product">
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  </>
+                )}
+              </div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-5 [&_label]:text-xs [&_label]:text-muted-foreground">
+                <div className="space-y-1">
+                  <Label>Cost each</Label>
+                  <Input className="h-9" type="number" step="0.01" min="0" value={line.unitCost} onChange={e => updateLine(line.key, { unitCost: e.target.value })} />
                 </div>
-                <div className="space-y-2">
-                  <Label>IMEI / serial numbers</Label>
+                <div className="space-y-1">
+                  <Label>Sale price</Label>
+                  <Input className="h-9" type="number" step="0.01" min="0" value={line.price} onChange={e => updateLine(line.key, { price: e.target.value })} />
+                </div>
+                <div className="[&>div]:space-y-1"><AddableCombobox formControlName={`grade-${line.key}`} label="Grade" fetchOptions={getGradeOptions} addOption={addGradeOption} defaultValue={line.grade} onChange={v => updateLine(line.key, { grade: v })} /></div>
+                <div className="[&>div]:space-y-1"><AddableCombobox formControlName={`condition-${line.key}`} label="Condition" fetchOptions={getConditionOptions} addOption={addConditionOption} defaultValue={line.condition} onChange={v => updateLine(line.key, { condition: v })} /></div>
+                <div className="space-y-1">
+                  <Label>Battery %</Label>
+                  <Input className="h-9" type="number" min="0" max="100" value={line.battery} onChange={e => updateLine(line.key, { battery: e.target.value })} />
+                </div>
+              </div>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <Label className="text-xs text-muted-foreground">IMEI / serial numbers</Label>
+                  <span className="text-xs tabular-nums text-muted-foreground">{line.imeis.length} pcs · {money(lineCost)}</span>
+                </div>
                   <Textarea
-                    rows={2}
+                    rows={1}
+                    className="min-h-9 resize-none py-2 font-mono text-sm"
                     ref={el => {
                       if (el) imeiInputs.current.set(line.key, el);
                       else imeiInputs.current.delete(line.key);
                     }}
                     value={line.scan}
                     disabled={!line.catalogId}
-                    placeholder={line.catalogId ? 'Scan or type an IMEI/serial and press Enter. You can also paste a list.' : 'Pick a product first'}
+                    placeholder={line.catalogId ? 'Scan IMEI / serial, Enter. Paste a list works too.' : 'Pick a product first'}
                     onChange={e => updateLine(line.key, { scan: e.target.value })}
                     onKeyDown={e => {
                       if (e.key === 'Enter') {
@@ -358,7 +461,7 @@ export function ReceiveForm({ catalog, suppliers: initialSuppliers }: { catalog:
                     }}
                   />
                   {line.imeis.length > 0 && (
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex max-h-32 flex-wrap gap-1.5 overflow-y-auto">
                       {line.imeis.map((imei, i) => {
                         const bad = (imeiCounts.get(imei) || 0) > 1 || inStock.has(imei);
                         return (
@@ -372,35 +475,46 @@ export function ReceiveForm({ catalog, suppliers: initialSuppliers }: { catalog:
                       })}
                     </div>
                   )}
-                </div>
-              </CardContent>
-            </Card>
+              </div>
+            </div>
           );
         })}
+        </div>
 
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" onClick={() => setLines(prev => [...prev, newLine()])}>
+          <Button
+            variant="outline"
+            onClick={() => {
+              const line = newLine();
+              setLines(prev => [...prev, line]);
+              setOpenKey(line.key);
+            }}
+          >
             <Plus className="mr-2 h-4 w-4" /> Add another product
           </Button>
-          <Link href="/dashboard/catalog/new" target="_blank">
-            <Button variant="ghost">New catalog product</Button>
-          </Link>
+          <Button variant="ghost" onClick={() => openNewProduct('')}>
+            <Plus className="mr-2 h-4 w-4" /> New phone model
+          </Button>
         </div>
       </div>
 
-      <Dialog open={newProductUpc !== null} onOpenChange={open => !open && setNewProductUpc(null)}>
+      <Dialog open={newProduct !== null} onOpenChange={open => !open && setNewProduct(null)}>
         <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto p-0">
           <DialogHeader className="px-6 pt-6">
-            <DialogTitle>UPC {newProductUpc} isn&apos;t in the catalog</DialogTitle>
-            <DialogDescription>Add it now and it will be picked on this receipt. Next time, scanning this UPC picks it right away.</DialogDescription>
+            <DialogTitle>{newProduct?.fromScan ? `UPC ${newProduct.upc} isn't in the catalog` : 'New phone model'}</DialogTitle>
+            <DialogDescription>
+              Add it now and it will be picked on this receipt.{newProduct?.upc ? ' Next time, scanning this UPC picks it right away.' : ''}
+            </DialogDescription>
           </DialogHeader>
-          {newProductUpc !== null && (
+          {newProduct !== null && (
             <CatalogForm
-              key={newProductUpc}
-              initialUpc={newProductUpc}
-              onCancel={() => setNewProductUpc(null)}
+              key={newProduct.key}
+              initialUpc={newProduct.upc}
+              initialModel={newProduct.model}
+              initialPartNumber={newProduct.partNumber}
+              onCancel={() => setNewProduct(null)}
               onSaved={id => {
-                setNewProductUpc(null);
+                setNewProduct(null);
                 setPendingProductId(id);
                 router.refresh();
               }}

@@ -32,12 +32,16 @@ type CatalogFormProps = {
   product?: CatalogProduct;
   /** Pre-fills the UPC, e.g. after scanning a box that isn't in the catalog yet. */
   initialUpc?: string;
+  /** Pre-fills the model, e.g. from what was typed in a product search box. */
+  initialModel?: string;
+  /** Pre-fills the part number, e.g. MG1D4LL/A typed in a product search box. */
+  initialPartNumber?: string;
   /** When set, called with the new/updated product id instead of going back to the catalog list. */
   onSaved?: (id: string) => void;
   onCancel?: () => void;
 };
 
-export function CatalogForm({ product, initialUpc, onSaved, onCancel }: CatalogFormProps) {
+export function CatalogForm({ product, initialUpc, initialModel, initialPartNumber, onSaved, onCancel }: CatalogFormProps) {
   const router = useRouter();
   const { toast } = useToast();
   const isEdit = !!product;
@@ -72,7 +76,7 @@ export function CatalogForm({ product, initialUpc, onSaved, onCancel }: CatalogF
           <AddableCombobox formControlName="brand" label="Brand" fetchOptions={getBrandOptions} addOption={addBrandOption} error={e.brand} defaultValue={product?.brand} />
           <div className="space-y-2">
             <Label htmlFor="model">Model</Label>
-            <Input id="model" name="model" placeholder="e.g. iPhone 15 Pro" defaultValue={product?.model} />
+            <Input id="model" name="model" placeholder="e.g. iPhone 15 Pro" defaultValue={product?.model ?? initialModel} />
             {e.model && <p className="text-sm text-destructive">{e.model}</p>}
           </div>
           <div className="space-y-2">
@@ -82,7 +86,7 @@ export function CatalogForm({ product, initialUpc, onSaved, onCancel }: CatalogF
           </div>
           <div className="space-y-2">
             <Label htmlFor="partNumber">Part / model number</Label>
-            <Input id="partNumber" name="partNumber" placeholder="e.g. MG1D4LL/A" defaultValue={product?.partNumber} />
+            <Input id="partNumber" name="partNumber" placeholder="e.g. MG1D4LL/A" defaultValue={product?.partNumber ?? initialPartNumber} />
             {e.partNumber ? <p className="text-sm text-destructive">{e.partNumber}</p> : <p className="text-xs text-muted-foreground">Optional. Unique per color and storage (not the shared &quot;Model A3260&quot;).</p>}
           </div>
           <AddableCombobox formControlName="storage" label="Storage" fetchOptions={getStorageOptions} addOption={addStorageOption} error={e.storage} defaultValue={product?.storage} />
