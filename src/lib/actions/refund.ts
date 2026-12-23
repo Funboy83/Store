@@ -9,6 +9,7 @@ import type { Invoice, InvoiceDetail, InvoiceItem, Customer, CreditNote, Product
 import { _createInvoiceWithItems, getLatestInvoiceNumber } from './invoice';
 import { imeiFromInvoiceItem } from '../imei';
 import { addMonths, todayIso } from '../warranty-utils';
+import { serializedItemsError } from '../sale-lines';
 import { _createPaymentWithinTransaction } from './payment';
 import { getLatestCreditNoteNumber } from './credit-note';
 
@@ -40,6 +41,11 @@ export async function processRefundExchange(payload: ProcessRefundExchangePayloa
     }
 
     const { originalInvoice, returnedItems, exchangeItems, customer, paymentMade, refundMethod } = payload;
+
+    const problem = serializedItemsError(exchangeItems);
+    if (problem) {
+        return { success: false, error: problem };
+    }
     
     const totalCredit = returnedItems.reduce((acc, item) => acc + item.total, 0);
     const exchangeTotal = exchangeItems.reduce((acc, item) => acc + item.total, 0);

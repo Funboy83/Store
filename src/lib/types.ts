@@ -140,6 +140,7 @@ export type InvoiceItem = {
   isCustom?: boolean;
   inventoryId?: string; // Link back to the original inventory item
   imei?: string; // IMEI or serial number of the exact unit sold (phones only)
+  position?: number; // order on the invoice; older invoices don't have it
 };
 
 export type Invoice = {

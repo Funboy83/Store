@@ -22,7 +22,9 @@ import {
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
 import type { InvoiceDetail } from "@/lib/types"
-import { Wallet, Edit3 } from "lucide-react"
+import { Wallet, Printer } from "lucide-react"
+import { groupItemsForDisplay } from "@/lib/sale-lines"
+import { formatMoney } from "@/lib/utils"
 import { Logo } from "../logo"
 import { Badge } from "../ui/badge"
 import { PdfDownloadModal } from "./pdf-download-modal"
@@ -55,6 +57,7 @@ export function InvoicePreview({ invoice, isEdited = false }: InvoicePreviewProp
     }
   }
 
+  const lines = groupItemsForDisplay(invoice.items);
   const isActive = invoice.status !== 'Voided';
 
   return (
@@ -62,8 +65,8 @@ export function InvoicePreview({ invoice, isEdited = false }: InvoicePreviewProp
       <div className="flex items-center gap-4 print:hidden">
         <div className="flex-1" />
         <Button onClick={handlePdfDownload} variant="default">
-          <Edit3 className="mr-2 h-4 w-4" />
-          Download PDF
+          <Printer className="mr-2 h-4 w-4" />
+          Print / PDF
         </Button>
       </div>
       
@@ -131,27 +134,35 @@ export function InvoicePreview({ invoice, isEdited = false }: InvoicePreviewProp
           </div>
         </CardHeader>
         <CardContent>
-          <Table>
+          <Table className="border [&_td]:border [&_td]:py-2 [&_th]:border [&_th]:text-center">
             <TableHeader>
               <TableRow>
-                <TableHead>Product</TableHead>
-                <TableHead className="text-center">Quantity</TableHead>
-                <TableHead className="text-right">Unit Price</TableHead>
-                <TableHead className="text-right">Total</TableHead>
+                <TableHead className="w-10">#</TableHead>
+                <TableHead>Items</TableHead>
+                <TableHead>Qty</TableHead>
+                <TableHead>Price</TableHead>
+                <TableHead>Total</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {invoice.items.map((item, index) => (
-                <TableRow key={index}>
+              {lines.map((line, index) => (
+                <TableRow key={line.key} className="break-inside-avoid">
+                  <TableCell className="text-center">{index + 1}</TableCell>
                   <TableCell>
-                      <p className="font-medium">{item.productName}</p>
-                      {item.description && <p className="text-xs text-muted-foreground">{item.description}</p>}
+                    {line.name}{line.imeis.length > 0 && `: ${line.imeis.join(', ')}`}
+                    {line.detail && <p className="text-xs text-muted-foreground">{line.detail}</p>}
                   </TableCell>
-                  <TableCell className="text-center">{item.quantity}</TableCell>
-                  <TableCell className="text-right">${item.unitPrice.toFixed(2)}</TableCell>
-                  <TableCell className="text-right">${item.total.toFixed(2)}</TableCell>
+                  <TableCell className="text-center">{line.quantity}</TableCell>
+                  <TableCell className="text-right tabular-nums">{formatMoney(line.unitPrice)}</TableCell>
+                  <TableCell className="text-right tabular-nums">{formatMoney(line.total)}</TableCell>
                 </TableRow>
               ))}
+              <TableRow className="font-semibold">
+                <TableCell colSpan={2} className="text-center">Total Items</TableCell>
+                <TableCell className="text-center">{lines.reduce((sum, line) => sum + Number(line.quantity), 0)}</TableCell>
+                <TableCell />
+                <TableCell className="text-right tabular-nums">{formatMoney(invoice.subtotal)}</TableCell>
+              </TableRow>
             </TableBody>
           </Table>
         </CardContent>

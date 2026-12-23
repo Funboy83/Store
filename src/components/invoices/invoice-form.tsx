@@ -4,33 +4,42 @@
 
 import React, { useState, useMemo, useEffect, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Card, CardContent, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
-import { X, Plus, CalendarIcon, Loader2, History, Eye } from 'lucide-react';
+import { Card, CardContent } from '@/components/ui/card';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Plus, CalendarIcon, Loader2, Eye, Smartphone, Trash2 } from 'lucide-react';
 import { Separator } from '@/components/ui/separator';
 import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Calendar } from '@/components/ui/calendar';
 import { format, parseISO } from 'date-fns';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { InventoryPicker } from './inventory-picker';
+import { ImeiPicker } from './imei-picker';
+import { MoneyInput } from './money-input';
+import { PhoneLine, type PhoneGroup, type ScanResult } from './phone-line';
+import { SaleSearch, type SaleModel } from './sale-search';
 import { ServicePicker } from './service-picker';
 import { Product, Customer, InvoiceItem, InvoiceDetail, Invoice, Service } from '@/lib/types';
-import { cn } from '@/lib/utils';
+import { cn, formatMoney } from '@/lib/utils';
 import { useToast } from '@/hooks/use-toast';
 import { getLatestInvoiceNumber, sendInvoice, updateInvoice } from '@/lib/actions/invoice';
 import { CustomerPicker } from '@/components/shared/party-pickers';
 import { Checkbox } from '../ui/checkbox';
 import { InvoicePreview } from './preview';
-import { Logo } from '../logo';
-import { normalizeImei } from '@/lib/imei';
+import { imeiFromInvoiceItem, normalizeImei, splitCodes } from '@/lib/imei';
 import { catalogDisplayName, findCatalogByCode } from '@/lib/catalog-utils';
+import {
+  MAX_PHONES_PER_INVOICE,
+  invoiceItemFromProduct,
+  isSerializedItem,
+  normalizeInvoiceItem,
+  phoneModel,
+  stockIdOf,
+} from '@/lib/sale-lines';
 import type { CatalogProduct } from '@/lib/types';
 
 interface InvoiceFormProps {
@@ -54,7 +63,7 @@ export function InvoiceForm({ invoice, inventory, customers: initialCustomers, c
   const [initialInvoice] = useState(invoice);
 
   const [showPreview, setShowPreview] = useState(false);
-  const [items, setItems] = useState<InvoiceItem[]>(invoice?.items || []);
+  const [items, setItems] = useState<InvoiceItem[]>(() => (invoice?.items || []).map(normalizeInvoiceItem));
   
   const [isWalkIn, setIsWalkIn] = useState(invoice?.customer.id === WALK_IN_CUSTOMER_ID);
   const [walkInCustomerName, setWalkInCustomerName] = useState(
@@ -63,7 +72,7 @@ export function InvoiceForm({ invoice, inventory, customers: initialCustomers, c
   
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | undefined>(() => {
     if (isEditMode) return invoice.customer;
-    return customers.find(c => c.id !== WALK_IN_CUSTOMER_ID);
+    return undefined; // picked on purpose, so a sale can't land on the wrong customer
   });
   
   const [dueDate, setDueDate] = useState<Date | undefined>(invoice?.dueDate ? parseISO(invoice.dueDate) : new Date());
@@ -110,7 +119,7 @@ export function InvoiceForm({ invoice, inventory, customers: initialCustomers, c
       setSelectedCustomer(walkInCustomer);
     } else {
       if (selectedCustomer?.id === WALK_IN_CUSTOMER_ID) {
-        setSelectedCustomer(displayCustomers[0]);
+        setSelectedCustomer(isEditMode && initialInvoice?.customer.id !== WALK_IN_CUSTOMER_ID ? initialInvoice?.customer : undefined);
       }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -123,92 +132,145 @@ export function InvoiceForm({ invoice, inventory, customers: initialCustomers, c
     setSelectedCustomer(prev => found ?? (prev?.id === customerId ? prev : undefined));
   };
   
-  const handleAddItems = (selectedProducts: Product[]) => {
-    const existingItemIds = new Set(items.map(item => item.id));
-    const newProducts = selectedProducts.filter(p => !existingItemIds.has(p.id));
-    const duplicateCount = selectedProducts.length - newProducts.length;
+  // Older invoices could have a quantity typed in for one IMEI; it now follows the IMEIs, which changes the total
+  const correctedItems = useMemo(
+    () => (invoice?.items || []).filter(i => isSerializedItem(i) && Number(i.quantity) !== 1),
+    [invoice]
+  );
 
-    if (newProducts.length > 0) {
-      const newItems: InvoiceItem[] = newProducts.map(product => ({
-        id: product.id,
-        productName: `${product.brand} ${product.model}`,
-        description: `${product.imei} - ${product.storage} - ${product.color}`,
-        quantity: 1,
-        unitPrice: product.price,
-        total: product.price,
-        isCustom: false,
-        inventoryId: product.id,
-        imei: product.imei,
-      }));
-      setItems(prev => [...prev, ...newItems]);
-    }
-    
-    setIsPickerOpen(false);
-    
-    let toastDescription = '';
-    if (newProducts.length > 0) {
-      toastDescription += `${newProducts.length} new item(s) have been added.`;
-    }
-    if (duplicateCount > 0) {
-      toastDescription += ` ${duplicateCount} item(s) were already in the invoice and were not added again.`
-    }
-    
-    if (toastDescription) {
-      toast({
-        title: 'Items Processed',
-        description: toastDescription,
-      });
-    }
+  const catalogById = useMemo(() => new Map(catalog.map(p => [p.id, p])), [catalog]);
+  const inventoryById = useMemo(() => new Map(inventory.map(p => [p.id, p])), [inventory]);
 
-    if (newProducts.length === 0 && selectedProducts.length > 0) {
-      toast({
-        title: 'Items Already in Invoice',
-        description: `All ${selectedProducts.length} selected item(s) are already in the invoice.`,
-      });
-    }
-  };
-
-  // Phones that can still be sold: in stock and not already on this invoice.
+  // Phones that can still be sold: in stock (or taken off this same invoice) and not on it now.
   const sellableInventory = useMemo(() => {
     const onInvoice = new Set(items.map(item => item.id));
-    return inventory.filter(p => p.status === 'Available' && !onInvoice.has(p.id));
-  }, [inventory, items]);
+    const wasOnInvoice = new Set((initialInvoice?.items || []).filter(isSerializedItem).map(stockIdOf));
+    return inventory.filter(p => (p.status === 'Available' || wasOnInvoice.has(p.id)) && !onInvoice.has(p.id));
+  }, [inventory, items, initialInvoice]);
 
-  const [scanValue, setScanValue] = useState('');
-
-  const handleScanImei = () => {
-    const code = normalizeImei(scanValue);
-    if (!code) return;
-    const matches = inventory.filter(p => normalizeImei(p.imei) === code);
-    const available = matches.find(p => p.status === 'Available');
-    if (items.some(item => matches.some(p => p.id === item.id))) {
-      toast({ title: 'Already on invoice', description: `${code} is already on this invoice.` });
-    } else if (available) {
-      handleAddItems([available]);
-    } else if (matches.length > 0) {
-      toast({
-        title: 'Not in stock',
-        description: `${code} is ${matches[0].status.toLowerCase()} and can't be sold.`,
-        variant: 'destructive',
-      });
-    } else {
-      // Not an IMEI: maybe the box UPC or part number of a catalog product.
-      const product = findCatalogByCode(catalog, scanValue);
-      if (product) {
-        const units = sellableInventory.filter(p => p.catalogId === product.id);
-        const name = catalogDisplayName(product);
-        if (units.length === 1) {
-          handleAddItems(units);
-        } else if (units.length > 1) {
-          toast({ title: name, description: `${units.length} in stock. Scan the IMEI barcode on the box to pick which phone.` });
-        } else {
-          toast({ title: 'Not in stock', description: `No ${name} in stock to sell.`, variant: 'destructive' });
-        }
-      } else {
-        toast({ title: 'Not found', description: `No phone with IMEI/serial, UPC or part number ${code} in inventory.`, variant: 'destructive' });
+  const sellableModels = useMemo(() => {
+    const models = new Map<string, SaleModel>();
+    for (const unit of sellableInventory) {
+      const { key, name } = phoneModel(unit, catalogById);
+      let model = models.get(key);
+      if (!model) models.set(key, (model = { key, name, codes: [], units: [] }));
+      model.units.push(unit);
+      const product = unit.catalogId ? catalogById.get(unit.catalogId) : undefined;
+      for (const code of [product?.partNumber, product?.upc]) {
+        if (code && !model.codes.includes(code)) model.codes.push(code);
       }
     }
-    setScanValue('');
+    return models;
+  }, [sellableInventory, catalogById]);
+
+  // Phones on the invoice, one line per model; quantity is the number of IMEIs
+  const phoneGroups = useMemo(() => {
+    const groups = new Map<string, PhoneGroup>();
+    for (const item of items) {
+      if (!isSerializedItem(item)) continue;
+      const { key, name } = itemModel(item, inventoryById, catalogById);
+      const group = groups.get(key);
+      if (group) group.items.push(item);
+      else groups.set(key, { key, name, items: [item], available: sellableModels.get(key)?.units ?? [] });
+    }
+    return [...groups.values()];
+  }, [items, inventoryById, catalogById, sellableModels]);
+  const otherItems = items.filter(item => !isSerializedItem(item));
+  const phoneCount = items.length - otherItems.length;
+
+  // Price typed for a whole line, so phones added to that line later get it too
+  const [linePrices, setLinePrices] = useState<Record<string, number>>({});
+  const [pickerModel, setPickerModel] = useState<{ key: string; name: string } | null>(null);
+
+  const addPhones = (products: Product[]): ScanResult => {
+    const added = products.filter(p => !items.some(item => item.id === p.id));
+    if (added.length === 0) return { ok: false, text: 'Already on this invoice.' };
+    if (phoneCount + added.length > MAX_PHONES_PER_INVOICE) {
+      return { ok: false, text: `An invoice can hold up to ${MAX_PHONES_PER_INVOICE} phones. Split this sale into two invoices.` };
+    }
+    setItems(prev => [
+      ...prev,
+      ...added.map(product => {
+        const item = invoiceItemFromProduct(product);
+        const price = linePrices[phoneModel(product, catalogById).key];
+        return price === undefined ? item : { ...item, unitPrice: price, total: price };
+      }),
+    ]);
+    return {
+      ok: true,
+      text: added.length === 1 ? `Added ${phoneModel(added[0], catalogById).name}, ${added[0].imei}` : `Added ${added.length} phones`,
+    };
+  };
+
+  const addPhonesWithToast = (products: Product[]) => {
+    const result = addPhones(products);
+    if (!result.ok) toast({ title: 'Not added', description: result.text, variant: 'destructive' });
+    return result.ok;
+  };
+
+  /** Finds one scanned IMEI/serial: the unit to sell, why it can't be sold, or null when it was never in inventory. */
+  const findUnit = (code: string): Product | string | null => {
+    const matches = inventory.filter(p => normalizeImei(p.imei) === code);
+    if (matches.length === 0) return null;
+    if (items.some(item => matches.some(p => p.id === item.id))) return `${code} is already on this invoice.`;
+    return sellableInventory.find(p => matches.includes(p)) ?? `${code} is ${matches[0].status.toLowerCase()} and can't be sold.`;
+  };
+
+  /** Adds one or many scanned, typed or pasted IMEIs. Returns null when none of the text is an IMEI we know. */
+  const addImeis = (text: string): ScanResult | null => {
+    const whole = normalizeImei(text);
+    const codes = findUnit(whole) !== null ? [whole] : splitCodes(text);
+    const found = codes.map(code => ({ code, unit: findUnit(code) }));
+    if (found.every(f => f.unit === null)) return null;
+    const units = found.map(f => f.unit).filter((u): u is Product => !!u && typeof u !== 'string');
+    const problems = found
+      .filter(f => f.unit === null || typeof f.unit === 'string')
+      .map(f => (typeof f.unit === 'string' ? f.unit : `${f.code} isn't in inventory.`));
+    if (units.length === 0) return { ok: false, text: problems.join(' ') };
+    const result = addPhones(units);
+    if (!result.ok || problems.length === 0) return result;
+    return { ok: false, text: `${result.text}. ${problems.join(' ')}` };
+  };
+
+  /** One phone left: add it. Several: open the IMEI list to tick. */
+  const pickModel = (model: SaleModel): ScanResult | null => {
+    if (model.units.length === 1) return addPhones(model.units);
+    setPickerModel(model);
+    return null;
+  };
+
+  /** Main box: an IMEI, a list of IMEIs, or the UPC / part number on the box. */
+  const handleCode = (text: string): ScanResult | null => {
+    const result = addImeis(text);
+    if (result) return result;
+    const product = findCatalogByCode(catalog, text);
+    if (!product) return null;
+    const model = [...sellableModels.values()].find(m => m.units.some(u => u.catalogId === product.id));
+    if (!model) return { ok: false, text: `No ${catalogDisplayName(product)} left in stock to add.` };
+    return pickModel(model) ?? { ok: true, text: `${model.name}: pick the IMEIs.` };
+  };
+
+  /** Applies the ticked IMEIs of one model: adds the new ones and takes off the unticked ones. */
+  const applyPickedImeis = (modelKey: string, ids: string[]) => {
+    const picked = new Set(ids);
+    const current = phoneGroups.find(g => g.key === modelKey)?.items ?? [];
+    const toAdd = (sellableModels.get(modelKey)?.units ?? []).filter(u => picked.has(u.id));
+    if (toAdd.length > 0 && !addPhonesWithToast(toAdd)) return;
+    const removed = new Set(current.filter(i => !picked.has(i.id)).map(i => i.id));
+    if (removed.size > 0) setItems(prev => prev.filter(i => !removed.has(i.id)));
+    setPickerModel(null);
+  };
+
+  const removeGroup = (group: PhoneGroup) => {
+    const ids = new Set(group.items.map(i => i.id));
+    setItems(prev => prev.filter(i => !ids.has(i.id)));
+    setLinePrices(({ [group.key]: _removed, ...rest }) => rest);
+  };
+
+  const setGroupPrice = (group: PhoneGroup, price: number) => {
+    const ids = new Set(group.items.map(i => i.id));
+    setItems(prev => prev.map(i => (ids.has(i.id) ? { ...i, unitPrice: price, total: price } : i)));
+    setLinePrices(prev => ({ ...prev, [group.key]: price }));
   };
 
   const handleAddCustomItem = () => {
@@ -244,6 +306,8 @@ export function InvoiceForm({ invoice, inventory, customers: initialCustomers, c
   const handleItemChange = (itemId: string, field: keyof InvoiceItem, value: string | number) => {
     setItems(prev => prev.map(item => {
       if (item.id === itemId) {
+        // Quantity of an IMEI/serial line is always one unit
+        if (field === 'quantity' && isSerializedItem(item)) return item;
         const updatedItem = { ...item };
         
         if (field === 'unitPrice' || field === 'quantity') {
@@ -261,12 +325,14 @@ export function InvoiceForm({ invoice, inventory, customers: initialCustomers, c
 
   // Memoize expensive calculations
   const calculations = useMemo(() => {
-    const subtotal = items.reduce((acc, item) => acc + item.total, 0);
-    const taxAmount = subtotal * (taxRate / 100);
-    const discountAmount = subtotal * (discount / 100);
-    const total = subtotal + taxAmount - discountAmount;
-    const totalPaid = (isCashPayment ? cashAmount : 0) + (isCardPayment ? cardAmount : 0);
-    const amountDue = total - totalPaid;
+    // Rounded to cents, so a leftover fraction can't leave a paid invoice as "Partial"
+    const cents = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+    const subtotal = cents(items.reduce((acc, item) => acc + item.total, 0));
+    const taxAmount = cents(subtotal * (taxRate / 100));
+    const discountAmount = cents(subtotal * (discount / 100));
+    const total = cents(subtotal + taxAmount - discountAmount);
+    const totalPaid = cents((isCashPayment ? cashAmount : 0) + (isCardPayment ? cardAmount : 0));
+    const amountDue = cents(total - totalPaid);
     
     return {
       subtotal,
@@ -386,283 +452,296 @@ export function InvoiceForm({ invoice, inventory, customers: initialCustomers, c
   } : null;
 
   return (
-    <div className="h-full flex flex-col">
-      <div className="flex items-center justify-between pb-4">
-        <div className="flex items-center gap-4">
-          <h1 className="text-2xl font-bold tracking-tight">
-            {isEditMode ? '' : 'New Invoice'}
-          </h1>
-           <div className="flex items-center space-x-2">
-            <Switch id="show-preview" checked={showPreview} onCheckedChange={setShowPreview} />
-            <Label htmlFor="show-preview">Show Preview</Label>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          {!isEditMode && (
-            <Button variant="outline" onClick={() => toast({ title: 'Coming soon!'})}>Save as Draft</Button>
-          )}
-          <Button onClick={handleSave} disabled={isSaving}>
-            {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-            {isSaving ? 'Saving...' : isEditMode ? 'Save Changes' : 'Create Invoice'}
-          </Button>
-        </div>
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h1 className="text-2xl font-bold tracking-tight">{isEditMode ? '' : 'New sale'}</h1>
+        <Button variant="outline" onClick={() => setShowPreview(true)} disabled={!previewInvoice || items.length === 0}>
+          <Eye className="mr-2 h-4 w-4" /> Preview
+        </Button>
       </div>
 
-      <div className={cn("flex-1 grid grid-cols-1 gap-8 overflow-auto", showPreview && "lg:grid-cols-2")}>
-        <div className="flex flex-col gap-6">
+      {correctedItems.length > 0 && (
+        <Alert>
+          <AlertTitle>Quantity now follows the IMEIs</AlertTitle>
+          <AlertDescription>
+            {correctedItems
+              .map(i => `${i.productName} (${imeiFromInvoiceItem(i) || 'no IMEI'}) was saved with quantity ${i.quantity}`)
+              .join('; ')}
+            . It now counts as 1, so the total below changed. Add the missing IMEIs before saving.
+          </AlertDescription>
+        </Alert>
+      )}
+
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <div className="space-y-4">
           <Card>
-            <CardHeader><CardTitle>Invoice details</CardTitle></CardHeader>
-            <CardContent className="space-y-6">
+            <CardContent className="grid gap-4 p-4 sm:p-4 sm:grid-cols-[minmax(0,1fr)_170px]">
               <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                      <Label htmlFor="bill-to">Bill to</Label>
-                      <div className="flex items-center space-x-2">
-                        <Switch id="walk-in-switch" checked={isWalkIn} onCheckedChange={setIsWalkIn} />
-                        <Label htmlFor="walk-in-switch">Walk-in Customer</Label>
-                      </div>
-                  </div>
-                  
-                  <div className="flex items-center gap-2">
-                    <CustomerPicker
-                      id="bill-to"
-                      customers={displayCustomers}
-                      value={isWalkIn ? undefined : selectedCustomer?.id}
-                      onChange={handleSelectCustomer}
-                      onCreated={c => {
-                        setCustomers(prev => [...prev, c]);
-                        setSelectedCustomer(c);
-                      }}
-                      disabled={isWalkIn}
-                      renderSelected={item => (
-                        <span className="flex items-center gap-3">
-                          <Avatar className="h-8 w-8">
-                            <AvatarFallback>{item.name.charAt(0)}</AvatarFallback>
-                          </Avatar>
-                          <span className="min-w-0">
-                            <span className="block truncate font-medium text-foreground">{item.name}</span>
-                            {item.subtitle && <span className="block truncate text-xs text-muted-foreground">{item.subtitle}</span>}
-                          </span>
-                        </span>
-                      )}
-                    />
-                  </div>
-                  
-                  {isWalkIn && (
-                    <Input 
-                      placeholder="Enter customer name for receipt (optional)"
-                      value={walkInCustomerName}
-                      onChange={(e) => setWalkInCustomerName(e.target.value)}
-                      className="mt-2"
-                    />
-                  )}
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="invoice-number">Invoice number</Label>
-                  <Input id="invoice-number" value={invoiceNumber} readOnly />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="due-date">Due date</Label>
-                  <Popover>
-                    <PopoverTrigger asChild>
-                      <Button
-                        id="due-date"
-                        variant={"outline"}
-                        className={cn("w-full justify-start text-left font-normal", !dueDate && "text-muted-foreground")}
-                      >
-                        <CalendarIcon className="mr-2 h-4 w-4" />
-                        {dueDate ? format(dueDate, "PPP") : <span>Pick a date</span>}
-                      </Button>
-                    </PopoverTrigger>
-                    <PopoverContent className="w-auto p-0">
-                      <Calendar mode="single" selected={dueDate} onSelect={setDueDate} initialFocus />
-                    </PopoverContent>
-                  </Popover>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader><CardTitle>Invoice items</CardTitle></CardHeader>
-            <CardContent className="space-y-6">
-                <div>
-                  <Label>Items</Label>
-                  <div className="space-y-2 mt-2">
-                    {items.map(item => (
-                      <div key={item.id} className="grid grid-cols-[1fr_80px_100px_100px_auto] gap-2 items-center">
-                        <div className="flex flex-col">
-                            <Input 
-                                value={item.productName} 
-                                readOnly={!item.isCustom}
-                                onChange={e => handleItemChange(item.id, 'productName', e.target.value)}
-                                className={cn("font-medium", !item.isCustom && "bg-gray-100 border-0")}
-                                placeholder="Item name"
-                            />
-                            {item.description && (
-                                <p className="text-xs text-muted-foreground px-3">{item.description}</p>
-                            )}
-                        </div>
-                        <Input 
-                            type="number"
-                            value={item.quantity}
-                            onChange={e => handleItemChange(item.id, 'quantity', e.target.value)}
-                            className="text-right"
-                            placeholder="1"
-                        />
-                        <Input 
-                            type="number"
-                            step="0.01"
-                            value={item.unitPrice}
-                            onChange={e => handleItemChange(item.id, 'unitPrice', e.target.value)}
-                            className="text-right"
-                            placeholder="0.00"
-                        />
-                        <Input value={item.total.toFixed(2)} readOnly className="bg-gray-100 text-right" />
-                        <Button variant="ghost" size="icon" onClick={() => handleRemoveItem(item.id)}>
-                          <X className="h-4 w-4" />
-                        </Button>
-                      </div>
-                    ))}
+                <div className="flex items-center justify-between">
+                  <Label htmlFor="bill-to">Customer</Label>
+                  <div className="flex items-center space-x-2">
+                    <Switch id="walk-in-switch" checked={isWalkIn} onCheckedChange={setIsWalkIn} />
+                    <Label htmlFor="walk-in-switch" className="font-normal">Walk-in</Label>
                   </div>
                 </div>
-
-                <div className="flex items-center gap-2">
+                {isWalkIn ? (
                   <Input
-                    value={scanValue}
-                    onChange={e => setScanValue(e.target.value)}
-                    onKeyDown={e => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleScanImei();
-                      }
-                    }}
-                    placeholder="Scan IMEI / serial or box UPC, then Enter"
-                    className="max-w-xs"
-                    aria-label="Scan IMEI or serial"
+                    placeholder="Name for receipt (optional)"
+                    aria-label="Walk-in customer name"
+                    value={walkInCustomerName}
+                    onChange={(e) => setWalkInCustomerName(e.target.value)}
                   />
-                </div>
-                <div className="flex items-center gap-2">
-                  <ServicePicker onServiceAdd={handleAddService} />
-                  <Button variant="outline" onClick={handleAddCustomItem}><Plus className="mr-2 h-4 w-4" /> Add custom item</Button>
-                  <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                          <Button variant="ghost"><Plus className="mr-2 h-4 w-4" /> Add from inventory</Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent>
-                          <DropdownMenuItem onSelect={() => setIsPickerOpen(true)}>
-                              Phone Inventory
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onSelect={() => toast({ title: 'Coming Soon!', description: 'Managing accessories will be available in a future update.'})}>
-                              Accessories
-                          </DropdownMenuItem>
-                      </DropdownMenuContent>
-                  </DropdownMenu>
-                </div>
+                ) : (
+                  <CustomerPicker
+                    id="bill-to"
+                    customers={displayCustomers}
+                    value={selectedCustomer?.id}
+                    onChange={handleSelectCustomer}
+                    onCreated={c => {
+                      setCustomers(prev => [...prev, c]);
+                      setSelectedCustomer(c);
+                    }}
+                  />
+                )}
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="due-date" className="flex h-6 items-center">Due date</Label>
+                <Popover>
+                  <PopoverTrigger asChild>
+                    <Button
+                      id="due-date"
+                      variant="outline"
+                      className={cn("w-full justify-start text-left font-normal", !dueDate && "text-muted-foreground")}
+                    >
+                      <CalendarIcon className="mr-2 h-4 w-4" />
+                      {dueDate ? format(dueDate, "MMM d, yyyy") : <span>Pick a date</span>}
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent className="w-auto p-0">
+                    <Calendar mode="single" selected={dueDate} onSelect={setDueDate} initialFocus />
+                  </PopoverContent>
+                </Popover>
+              </div>
             </CardContent>
-          </Card>
-           
-          <Card>
-              <CardHeader>
-                  <CardTitle>Summary & Payment</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                  <div className="flex justify-between">
-                      <span>Subtotal</span>
-                      <span>${subtotal.toFixed(2)}</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                      <Label htmlFor="tax" className="flex items-center gap-2">
-                          Tax (%) 
-                          <Input id="tax" type="number" value={taxRate} onChange={e => setTaxRate(parseFloat(e.target.value) || 0)} placeholder="0" className="w-20 h-8" />
-                      </Label>
-                      <span>${taxAmount.toFixed(2)}</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                      <Label htmlFor="discount" className="flex items-center gap-2">
-                          Discount (%)
-                          <Input id="discount" type="number" value={discount} onChange={e => setDiscount(parseFloat(e.target.value) || 0)} placeholder="0" className="w-20 h-8" />
-                      </Label>
-                      <span className="text-destructive">-${discountAmount.toFixed(2)}</span>
-                  </div>
-                  <Separator />
-                  <div className="flex justify-between font-bold text-lg">
-                      <span>Total</span>
-                      <span>${total.toFixed(2)}</span>
-                  </div>
-                   {!isEditMode && (
-                    <>
-                        <Separator />
-                        <div className="flex items-center gap-4 pt-2">
-                            <Checkbox id="cash-payment" checked={isCashPayment} onCheckedChange={(checked) => setIsCashPayment(!!checked)} />
-                            <Label htmlFor="cash-payment" className="flex-1">Cash</Label>
-                            <Input 
-                                type="number"
-                                placeholder="0.00"
-                                value={cashAmount}
-                                onChange={(e) => setCashAmount(parseFloat(e.target.value) || 0)}
-                                disabled={!isCashPayment}
-                                className="max-w-[120px]"
-                            />
-                        </div>
-                        <div className="flex items-center gap-4">
-                            <Checkbox id="card-payment" checked={isCardPayment} onCheckedChange={(checked) => setIsCardPayment(!!checked)} />
-                            <Label htmlFor="card-payment" className="flex-1">Credit Card</Label>
-                            <Input 
-                                type="number"
-                                placeholder="0.00"
-                                value={cardAmount}
-                                onChange={(e) => setCardAmount(parseFloat(e.target.value) || 0)}
-                                disabled={!isCardPayment}
-                                className="max-w-[120px]"
-                            />
-                        </div>
-                        <Separator />
-                        <div className="space-y-2">
-                            <div className="flex justify-between font-medium">
-                                <Label>Total Paid</Label>
-                                <span>${totalPaid.toFixed(2)}</span>
-                            </div>
-                            <div className={cn("flex justify-between font-bold text-lg", amountDue > 0 ? "text-destructive" : "text-green-600")}>
-                                <Label>{amountDue >= 0 ? 'Amount Due' : 'Change'}</Label>
-                                <span>${Math.abs(amountDue).toFixed(2)}</span>
-                            </div>
-                        </div>
-                    </>
-                   )}
-              </CardContent>
           </Card>
 
           <Card>
-              <CardHeader><CardTitle>Notes</CardTitle></CardHeader>
-              <CardContent>
-              <Textarea 
-                  id="notes" 
-                  value={notes}
-                  onChange={e => setNotes(e.target.value)}
-                  placeholder="Add any relevant notes for the invoice..."
-                  rows={4}
+            <CardContent className="space-y-3 p-4 sm:p-4">
+              <SaleSearch
+                models={[...sellableModels.values()]}
+                onCode={handleCode}
+                onPickModel={pickModel}
+                onPickUnit={unit => addPhones([unit])}
               />
-              </CardContent>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button variant="outline" size="sm" onClick={() => setIsPickerOpen(true)}>
+                  <Smartphone className="mr-2 h-4 w-4" /> Browse stock
+                </Button>
+                <ServicePicker onServiceAdd={handleAddService} />
+                <Button variant="outline" size="sm" onClick={handleAddCustomItem}>
+                  <Plus className="mr-2 h-4 w-4" /> Custom item
+                </Button>
+              </div>
+
+              {items.length === 0 && (
+                <p className="rounded-lg border border-dashed py-10 text-center text-sm text-muted-foreground">
+                  No items yet. Scan a phone to start.
+                </p>
+              )}
+
+              {phoneGroups.map(group => (
+                <PhoneLine
+                  key={group.key}
+                  group={group}
+                  inventoryById={inventoryById}
+                  onScan={text => addImeis(text) ?? { ok: false, text: `${text.trim()} isn't in inventory.` }}
+                  onPickImeis={() => setPickerModel(group)}
+                  onAddAll={() => addPhonesWithToast(group.available)}
+                  onRemoveItem={handleRemoveItem}
+                  onRemoveLine={() => removeGroup(group)}
+                  onPriceAll={price => setGroupPrice(group, price)}
+                  onPriceOne={(id, price) => handleItemChange(id, 'unitPrice', price)}
+                />
+              ))}
+
+              {otherItems.map(item => (
+                <div key={item.id} className="flex flex-wrap items-end gap-x-2 gap-y-2 rounded-lg border p-3 sm:gap-x-4" data-testid="other-line">
+                  <div className="min-w-0 basis-full sm:flex-1 sm:basis-0">
+                    <Input
+                      value={item.productName}
+                      onChange={e => handleItemChange(item.id, 'productName', e.target.value)}
+                      className="h-9 font-medium"
+                      placeholder="Item name"
+                      aria-label="Item name"
+                    />
+                    {item.description && item.description !== 'Custom item' && (
+                      <p className="mt-1 truncate px-1 text-xs text-muted-foreground">{item.description}</p>
+                    )}
+                  </div>
+                  <div className="w-16">
+                    <p className="mb-0.5 text-center text-xs text-muted-foreground">Qty</p>
+                    <Input
+                      type="number"
+                      min="1"
+                      value={item.quantity || ''}
+                      onChange={e => handleItemChange(item.id, 'quantity', e.target.value)}
+                      className="h-9 text-center tabular-nums"
+                      aria-label={`Quantity of ${item.productName || 'item'}`}
+                    />
+                  </div>
+                  <div className="w-24 sm:w-28">
+                    <p className="mb-0.5 text-xs text-muted-foreground">Price each</p>
+                    <MoneyInput
+                      value={item.unitPrice}
+                      onChange={price => handleItemChange(item.id, 'unitPrice', price)}
+                      label={`Price of ${item.productName || 'item'}`}
+                      className="h-9"
+                    />
+                  </div>
+                  <div className="ml-auto text-right sm:ml-0 sm:w-24">
+                    <p className="text-xs text-muted-foreground">Total</p>
+                    <p className="flex h-9 items-center justify-end font-semibold tabular-nums">{formatMoney(item.total)}</p>
+                  </div>
+                  <Button variant="ghost" size="icon" className="h-9 w-9" onClick={() => handleRemoveItem(item.id)} aria-label={`Remove ${item.productName || 'item'}`}>
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardContent className="space-y-2 p-4 sm:p-4">
+              <Label htmlFor="notes">Notes</Label>
+              <Textarea
+                id="notes"
+                value={notes}
+                onChange={e => setNotes(e.target.value)}
+                placeholder="Shown on the invoice (optional)"
+                rows={2}
+              />
+            </CardContent>
           </Card>
         </div>
-        {showPreview && previewInvoice && (
-          <div className="hidden lg:block">
-            <div className="sticky top-0">
-               <InvoicePreview invoice={previewInvoice} />
+
+        <Card className="lg:sticky lg:top-4">
+          <CardContent className="space-y-3 p-4 sm:p-4">
+            <div className="flex items-baseline justify-between">
+              <h2 className="font-semibold">Summary</h2>
+              <span className="text-sm text-muted-foreground">{invoiceNumber}</span>
             </div>
-          </div>
-        )}
+            <div className="flex justify-between text-sm">
+              <span>Phones</span>
+              <span className="font-medium tabular-nums" data-testid="phone-count">{phoneCount}</span>
+            </div>
+            <div className="flex justify-between text-sm">
+              <span>Subtotal</span>
+              <span className="tabular-nums">{formatMoney(subtotal)}</span>
+            </div>
+            <div className="flex items-center justify-between text-sm">
+              <Label htmlFor="discount" className="flex items-center gap-2 font-normal">
+                <span className="w-20">Discount %</span>
+                <Input id="discount" type="number" value={discount || ''} onChange={e => setDiscount(parseFloat(e.target.value) || 0)} placeholder="0" className="h-8 w-20" />
+              </Label>
+              <span className="tabular-nums">{discountAmount > 0 ? `-${formatMoney(discountAmount)}` : formatMoney(0)}</span>
+            </div>
+            <div className="flex items-center justify-between text-sm">
+              <Label htmlFor="tax" className="flex items-center gap-2 font-normal">
+                <span className="w-20">Tax %</span>
+                <Input id="tax" type="number" value={taxRate || ''} onChange={e => setTaxRate(parseFloat(e.target.value) || 0)} placeholder="0" className="h-8 w-20" />
+              </Label>
+              <span className="tabular-nums">{formatMoney(taxAmount)}</span>
+            </div>
+            <Separator />
+            <div className="flex justify-between text-lg font-bold">
+              <span>Total</span>
+              <span className="tabular-nums" data-testid="total">{formatMoney(total)}</span>
+            </div>
+            {!isEditMode && (
+              <>
+                <Separator />
+                <div className="flex items-center gap-3">
+                  <Checkbox
+                    id="cash-payment"
+                    checked={isCashPayment}
+                    onCheckedChange={checked => {
+                      setIsCashPayment(!!checked);
+                      // Start from what is still owed; the amount can be changed
+                      if (checked) setCashAmount(Math.max(0, amountDue));
+                    }}
+                  />
+                  <Label htmlFor="cash-payment" className="flex-1">Cash</Label>
+                  <MoneyInput value={isCashPayment ? cashAmount : undefined} onChange={setCashAmount} disabled={!isCashPayment} label="Cash amount" className="h-9 w-32" />
+                </div>
+                <div className="flex items-center gap-3">
+                  <Checkbox
+                    id="card-payment"
+                    checked={isCardPayment}
+                    onCheckedChange={checked => {
+                      setIsCardPayment(!!checked);
+                      if (checked) setCardAmount(Math.max(0, amountDue));
+                    }}
+                  />
+                  <Label htmlFor="card-payment" className="flex-1">Credit card</Label>
+                  <MoneyInput value={isCardPayment ? cardAmount : undefined} onChange={setCardAmount} disabled={!isCardPayment} label="Card amount" className="h-9 w-32" />
+                </div>
+                <div className={cn("flex justify-between font-bold", amountDue > 0 ? "text-destructive" : "text-success")}>
+                  <span>{amountDue >= 0 ? 'Amount due' : 'Change'}</span>
+                  <span className="tabular-nums">{formatMoney(Math.abs(amountDue))}</span>
+                </div>
+              </>
+            )}
+            <Button className="h-11 w-full" onClick={handleSave} disabled={isSaving}>
+              {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {isSaving ? 'Saving...' : isEditMode ? 'Save changes' : 'Create invoice'}
+            </Button>
+          </CardContent>
+        </Card>
       </div>
+
+      <Dialog open={showPreview} onOpenChange={setShowPreview}>
+        <DialogContent className="max-h-[90vh] max-w-4xl overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Invoice preview</DialogTitle>
+          </DialogHeader>
+          {previewInvoice && <InvoicePreview invoice={previewInvoice} />}
+        </DialogContent>
+      </Dialog>
+
+      {pickerModel && (
+        <ImeiPicker
+          key={pickerModel.key}
+          name={pickerModel.name}
+          units={[
+            ...(phoneGroups.find(g => g.key === pickerModel.key)?.items ?? []).map(i => inventoryById.get(i.id) ?? productFromItem(i)),
+            ...(sellableModels.get(pickerModel.key)?.units ?? []),
+          ]}
+          selectedIds={(phoneGroups.find(g => g.key === pickerModel.key)?.items ?? []).map(i => i.id)}
+          onApply={ids => applyPickedImeis(pickerModel.key, ids)}
+          onClose={() => setPickerModel(null)}
+        />
+      )}
+
       <InventoryPicker
         isOpen={isPickerOpen}
         onOpenChange={setIsPickerOpen}
         inventory={sellableInventory}
-        onAddItems={handleAddItems}
+        onAddItems={products => {
+          if (addPhonesWithToast(products)) setIsPickerOpen(false);
+        }}
       />
     </div>
   );
 }
 
-    
+/** Model of a phone already on the invoice, also when its stock record is gone. */
+function itemModel(item: InvoiceItem, inventoryById: Map<string, Product>, catalogById: Map<string, CatalogProduct>) {
+  return phoneModel(inventoryById.get(item.id) ?? productFromItem(item), catalogById);
+}
+
+/** Stand-in for a phone whose stock record was removed, built from its invoice line. */
+function productFromItem(item: InvoiceItem): Product {
+  const imei = imeiFromInvoiceItem(item) || '';
+  const specs = (item.description || '').split(' - ').filter(part => part.trim() && part.trim() !== imei);
+  return { id: item.id, imei, model: [item.productName, ...specs].join(' '), price: item.unitPrice, status: 'Sold' } as Product;
+}

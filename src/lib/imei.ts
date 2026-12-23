@@ -23,3 +23,8 @@ export function imeiFromInvoiceItem(item: { imei?: string; description?: string;
   if (/\s/.test(first)) return undefined; // ordinary text such as "Screen repair"
   return isValidImeiOrSerial(first) ? normalizeImei(first) : undefined;
 }
+
+/** Splits a pasted or typed list of IMEIs/serials (spaces, commas or new lines) into clean codes. */
+export function splitCodes(text: string): string[] {
+  return [...new Set((text ?? '').split(/[\s,;]+/).map(normalizeImei).filter(isValidImeiOrSerial))];
+}
