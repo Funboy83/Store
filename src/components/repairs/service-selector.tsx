@@ -360,7 +360,7 @@ export function ServiceSelector({ selectedServices, onServicesChange }: ServiceS
               Create New Service
             </Button>
           </DialogTrigger>
-          <DialogContent>
+          <DialogContent confirmClose="typing">
             <DialogHeader>
               <DialogTitle>Create New Service</DialogTitle>
               <DialogDescription>

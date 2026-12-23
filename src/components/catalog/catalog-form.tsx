@@ -3,6 +3,7 @@
 import { useActionState, useEffect } from 'react';
 import { useFormStatus } from 'react-dom';
 import { useRouter } from 'next/navigation';
+import { useConfirmLeave } from '@/components/shared/unsaved-changes';
 import { useToast } from '@/hooks/use-toast';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -44,6 +45,7 @@ type CatalogFormProps = {
 export function CatalogForm({ product, initialUpc, initialModel, initialPartNumber, onSaved, onCancel }: CatalogFormProps) {
   const router = useRouter();
   const { toast } = useToast();
+  const confirmLeave = useConfirmLeave();
   const isEdit = !!product;
   const action = isEdit ? updateCatalogProduct.bind(null, product.id) : addCatalogProduct;
   const [state, dispatch] = useActionState<CatalogFormState, FormData>(action, {});
@@ -113,7 +115,7 @@ export function CatalogForm({ product, initialUpc, initialModel, initialPartNumb
           </div>
         </CardContent>
         <CardFooter className="flex justify-end gap-2">
-          <Button type="button" variant="ghost" onClick={() => (onCancel ? onCancel() : router.push('/dashboard/catalog'))}>Cancel</Button>
+          <Button type="button" variant="ghost" onClick={() => (onCancel ? onCancel() : confirmLeave(() => router.push('/dashboard/catalog')))}>Cancel</Button>
           <SubmitButton isEdit={isEdit} />
         </CardFooter>
       </Card>

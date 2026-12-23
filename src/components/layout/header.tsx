@@ -14,6 +14,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { useConfirmLeave } from '@/components/shared/unsaved-changes';
 import { getPageTitle } from './nav-config';
 // import { useAuth } from '@/lib/auth-context'; // Commented out for development
 
@@ -27,6 +28,7 @@ export function Header({ onToggleSidebar, isSidebarCollapsed, isMobile }: Header
   // const { user, logout } = useAuth(); // Commented out for development
   const pathname = usePathname();
   const router = useRouter();
+  const confirmLeave = useConfirmLeave();
   const scanRef = useRef<HTMLInputElement>(null);
   const [scan, setScan] = useState('');
 
@@ -59,8 +61,10 @@ export function Header({ onToggleSidebar, isSidebarCollapsed, isMobile }: Header
     e.preventDefault();
     const value = scan.trim();
     if (!value) return;
-    router.push(`/dashboard/inventory/lookup?imei=${encodeURIComponent(value)}`);
-    setScan('');
+    confirmLeave(() => {
+      router.push(`/dashboard/inventory/lookup?imei=${encodeURIComponent(value)}`);
+      setScan('');
+    });
     scanRef.current?.blur();
   };
 

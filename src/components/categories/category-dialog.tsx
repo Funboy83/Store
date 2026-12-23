@@ -47,7 +47,7 @@ export function CategoryDialog({ open, onOpenChange, category, onSave }: Categor
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent confirmClose="typing">
         <DialogHeader>
           <DialogTitle>
             {isEditing ? 'Edit Category' : 'Create New Category'}

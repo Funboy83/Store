@@ -1,4 +1,5 @@
 
+import { UnsavedForm } from '@/components/shared/unsaved-changes';
 import { getCustomerDetails } from '@/lib/actions/customers';
 import { notFound } from 'next/navigation';
 import { Button } from '@/components/ui/button';
@@ -33,7 +34,7 @@ export default async function CustomerPaymentPage({ params }: { params: { id: st
         <h1 className="text-2xl font-bold tracking-tight">Process Payment</h1>
       </div>
       
-      <PaymentForm customer={customer} invoices={outstandingInvoices} />
+      <UnsavedForm><PaymentForm customer={customer} invoices={outstandingInvoices} /></UnsavedForm>
 
     </div>
   );

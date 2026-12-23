@@ -1,3 +1,4 @@
+import { UnsavedForm } from '@/components/shared/unsaved-changes';
 import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -11,7 +12,7 @@ export default async function NewCatalogProductPage({ searchParams }: { searchPa
         <Link href="/dashboard/catalog"><Button variant="outline" size="icon"><ArrowLeft className="h-4 w-4" /></Button></Link>
         <h1 className="text-2xl font-bold tracking-tight">Add catalog product</h1>
       </div>
-      <div className="max-w-2xl mx-auto w-full"><CatalogForm initialUpc={upc} /></div>
+      <div className="max-w-2xl mx-auto w-full"><UnsavedForm><CatalogForm initialUpc={upc} /></UnsavedForm></div>
     </div>
   );
 }

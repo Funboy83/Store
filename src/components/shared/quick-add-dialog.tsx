@@ -90,7 +90,7 @@ export function QuickAddDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-sm">
+      <DialogContent className="max-w-sm" confirmClose="typing">
         <DialogHeader>
           <DialogTitle>New {noun}</DialogTitle>
           <DialogDescription>Only the name is needed. You can fill in the rest later.</DialogDescription>

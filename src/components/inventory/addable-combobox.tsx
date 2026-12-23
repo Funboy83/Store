@@ -120,7 +120,7 @@ export function AddableCombobox({
       {error && <p className="text-sm text-destructive">{error}</p>}
 
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-        <DialogContent>
+        <DialogContent confirmClose="typing">
           <DialogHeader>
             <DialogTitle>Add a new {label}</DialogTitle>
             <DialogDescription>

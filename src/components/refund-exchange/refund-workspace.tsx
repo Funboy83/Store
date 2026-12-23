@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
 import { Checkbox } from '@/components/ui/checkbox';
+import { useUnsavedChanges } from '@/components/shared/unsaved-changes';
 import { ItemTable } from './item-table';
 import { InventoryPicker } from '../invoices/inventory-picker';
 import { Input } from '../ui/input';
@@ -31,6 +32,8 @@ export function RefundWorkspace({ originalInvoice, customer, inventory }: Refund
   const [returnedItems, setReturnedItems] = useState<InvoiceItem[]>([]);
   const [exchangeItems, setExchangeItems] = useState<InvoiceItem[]>([]);
   
+  useUnsavedChanges(returnedItems.length > 0 || exchangeItems.length > 0);
+
   const [isInventoryPickerOpen, setIsInventoryPickerOpen] = useState(false);
 
   const [paymentMade, setPaymentMade] = useState({ cash: 0, card: 0 });
@@ -263,7 +266,7 @@ export function RefundWorkspace({ originalInvoice, customer, inventory }: Refund
       <InventoryPicker
         isOpen={isInventoryPickerOpen}
         onOpenChange={setIsInventoryPickerOpen}
-        inventory={inventory.filter(p => p.status === 'Available')}
+        inventory={inventory.filter(p => p.status === 'Available' && !exchangeItems.some(item => item.id === p.id))}
         onAddItems={handleAddExchangeItems}
       />
     </>

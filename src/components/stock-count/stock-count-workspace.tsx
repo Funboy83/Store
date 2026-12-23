@@ -11,6 +11,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
+import { useUnsavedChanges } from '@/components/shared/unsaved-changes';
 import { normalizeImei } from '@/lib/imei';
 import { getImeiStatuses, saveStockCount } from '@/lib/actions/stock-counts';
 import type { Product } from '@/lib/types';
@@ -25,6 +26,7 @@ export function StockCountWorkspace({ inStock }: { inStock: Product[] }) {
   const [extraStatus, setExtraStatus] = useState<Record<string, string>>({});
   const [notes, setNotes] = useState('');
   const [isSaving, startSaving] = useTransition();
+  useUnsavedChanges(scanned.length > 0);
 
   const brands = useMemo(() => [...new Set(inStock.map(p => p.brand).filter(Boolean))].sort(), [inStock]);
   const expected = useMemo(() => (scope === ALL ? inStock : inStock.filter(p => p.brand === scope)), [inStock, scope]);

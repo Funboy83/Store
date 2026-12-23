@@ -60,7 +60,7 @@ export function SubCategoryDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent confirmClose="typing">
         <DialogHeader>
           <DialogTitle>
             {isEditing ? 'Edit Sub-Category' : 'Create New Sub-Category'}

@@ -45,6 +45,7 @@ export function ImeiPicker({ name, units, selectedIds, onApply, onClose }: ImeiP
 
   const shownPicked = shown.filter(u => picked.has(u.id)).length;
   const allShown = shown.length > 0 && shownPicked === shown.length;
+  const hasChanges = picked.size !== selectedIds.length || selectedIds.some(id => !picked.has(id));
   const pickedUnits = units.filter(u => picked.has(u.id));
 
   const setMany = (ids: string[], on: boolean) =>
@@ -82,7 +83,7 @@ export function ImeiPicker({ name, units, selectedIds, onApply, onClose }: ImeiP
 
   return (
     <Dialog open onOpenChange={open => !open && onClose()}>
-      <DialogContent className="flex max-h-[85vh] max-w-xl flex-col gap-3">
+      <DialogContent className="flex max-h-[85vh] max-w-xl flex-col gap-3" confirmClose={hasChanges}>
         <DialogHeader>
           <DialogTitle className="pr-6">{name}</DialogTitle>
           <DialogDescription>Tick the IMEIs to sell, or scan them one after another.</DialogDescription>

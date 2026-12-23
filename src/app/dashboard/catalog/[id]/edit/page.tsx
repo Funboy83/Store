@@ -1,3 +1,4 @@
+import { UnsavedForm } from '@/components/shared/unsaved-changes';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
@@ -17,7 +18,7 @@ export default async function EditCatalogProductPage({ params }: { params: Promi
         <Link href="/dashboard/catalog"><Button variant="outline" size="icon"><ArrowLeft className="h-4 w-4" /></Button></Link>
         <h1 className="text-2xl font-bold tracking-tight">Edit catalog product</h1>
       </div>
-      <div className="max-w-2xl mx-auto w-full"><CatalogForm product={product} /></div>
+      <div className="max-w-2xl mx-auto w-full"><UnsavedForm><CatalogForm product={product} /></UnsavedForm></div>
     </div>
   );
 }

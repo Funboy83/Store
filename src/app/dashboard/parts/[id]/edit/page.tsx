@@ -1,5 +1,6 @@
 'use client';
 
+import { UnsavedForm } from '@/components/shared/unsaved-changes';
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { notFound } from 'next/navigation';
@@ -167,6 +168,7 @@ export default function EditPartPage({ params }: EditPartPageProps) {
   }
 
   return (
+    <UnsavedForm>
     <div className="space-y-6">
       <div className="flex items-center space-x-4">
         <Link href={`/dashboard/parts/${part.id}`}>
@@ -334,5 +336,6 @@ export default function EditPartPage({ params }: EditPartPageProps) {
         </CardContent>
       </Card>
     </div>
+    </UnsavedForm>
   );
 }
