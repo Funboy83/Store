@@ -1,5 +1,10 @@
 // Print template utilities for repair invoices and estimates
 import type { InvoiceDetail } from './types';
+import { groupItemsForDisplay } from './sale-lines';
+import { formatMoney } from './utils';
+
+const escapeHtml = (text: string) =>
+  (text ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 
 // Type for repair job invoice printing
 export interface InvoicePrintData {
@@ -50,6 +55,17 @@ export interface EstimatePrintData {
 // Puppeteer-optimized print template
 export function generatePuppeteerPrintTemplate(data: InvoiceDetail): string {
   const currentDate = new Date().toLocaleDateString();
+  // issueDate is yyyy-MM-dd; formatted by hand so the time zone can't shift the day
+  const [year, month, day] = (data.issueDate || '').split('-');
+  const issueDate = day ? `${month}/${day}/${year}` : currentDate;
+  const lines = groupItemsForDisplay(data.items);
+  const summaryRow = (label: string, amount: number) => `
+                <tr class="summary">
+                    <td colspan="2" class="center">${label}</td>
+                    <td></td>
+                    <td></td>
+                    <td class="amount">${formatMoney(amount)}</td>
+                </tr>`;
   const formatCurrency = (amount: number) => `$${amount.toFixed(2)}`;
 
   return `
@@ -144,48 +160,33 @@ export function generatePuppeteerPrintTemplate(data: InvoiceDetail): string {
             border-collapse: collapse;
             margin-bottom: 30px;
             background: white;
-            border: 1px solid #e2e8f0;
         }
         
         .items-table th,
         .items-table td {
-            padding: 12px;
-            text-align: left;
-            border-bottom: 1px solid #e2e8f0;
-            font-size: 12px;
+            padding: 6px 8px;
+            border: 1px solid #333;
+            font-size: 13px;
+            color: #111;
+            vertical-align: middle;
         }
         
-        .items-table th {
-            background: #f1f5f9;
-            font-weight: 600;
-            color: #475569;
+        .items-table th,
+        .items-table .center {
+            text-align: center;
         }
         
-        .items-table .text-right {
+        .items-table .amount {
             text-align: right;
+            white-space: nowrap;
         }
         
-        .total-section {
-            display: flex;
-            justify-content: flex-end;
-            margin-bottom: 30px;
+        .items-table tr {
+            break-inside: avoid;
         }
         
-        .total-table {
-            width: 300px;
-        }
-        
-        .total-table tr td {
-            padding: 8px 12px;
-            border-bottom: 1px solid #e2e8f0;
-            font-size: 12px;
-        }
-        
-        .total-table tr:last-child td {
+        .items-table .summary td {
             font-weight: bold;
-            font-size: 14px;
-            background: #f1f5f9;
-            border-bottom: 2px solid #2563eb;
         }
         
         .payment-info {
@@ -235,7 +236,7 @@ export function generatePuppeteerPrintTemplate(data: InvoiceDetail): string {
             <div class="invoice-info">
                 <h2>INVOICE</h2>
                 <p><strong>Invoice #:</strong> ${data.invoiceNumber}</p>
-                <p><strong>Date:</strong> ${currentDate}</p>
+                <p><strong>Date:</strong> ${issueDate}</p>
                 <p><strong>Invoice ID:</strong> ${data.id || 'N/A'}</p>
             </div>
         </header>
@@ -262,67 +263,45 @@ export function generatePuppeteerPrintTemplate(data: InvoiceDetail): string {
         <table class="items-table">
             <thead>
                 <tr>
-                    <th>Description</th>
+                    <th>#</th>
+                    <th>Items</th>
                     <th>Qty</th>
-                    <th class="text-right">Unit Price</th>
-                    <th class="text-right">Total</th>
+                    <th>Price</th>
+                    <th>Total</th>
                 </tr>
             </thead>
             <tbody>
-                ${data.items.map(item => `
+                ${lines.map((line, index) => `
                     <tr>
-                        <td>
-                            <strong>${item.productName}</strong>
-                            ${item.description ? `<br><small>${item.description}</small>` : ''}
-                        </td>
-                        <td>${item.quantity}</td>
-                        <td class="text-right">${formatCurrency(item.unitPrice)}</td>
-                        <td class="text-right">${formatCurrency(item.total)}</td>
+                        <td class="center">${index + 1}</td>
+                        <td>${escapeHtml(line.name)}${line.imeis.length ? `: ${line.imeis.map(escapeHtml).join(', ')}` : ''}${line.detail ? `<br><small>${escapeHtml(line.detail)}</small>` : ''}</td>
+                        <td class="center">${line.quantity}</td>
+                        <td class="amount">${formatMoney(line.unitPrice)}</td>
+                        <td class="amount">${formatMoney(line.total)}</td>
                     </tr>
                 `).join('')}
+                <tr class="summary">
+                    <td colspan="2" class="center">Total Items</td>
+                    <td class="center">${lines.reduce((sum, line) => sum + Number(line.quantity), 0)}</td>
+                    <td></td>
+                    <td class="amount">${formatMoney(data.subtotal)}</td>
+                </tr>
+                ${data.discount ? summaryRow('Discount', -data.discount) : ''}
+                ${data.tax ? summaryRow('Tax', data.tax) : ''}
+                ${summaryRow('TOTAL INVOICE', data.total)}
+                ${summaryRow('PAID', data.amountPaid || 0)}
+                ${summaryRow('BALANCE DUE', Math.max(0, data.total - (data.amountPaid || 0)))}
             </tbody>
         </table>
 
-        <div class="total-section">
-            <table class="total-table">
-                <tr>
-                    <td>Subtotal:</td>
-                    <td class="text-right">${formatCurrency(data.subtotal)}</td>
-                </tr>
-                ${data.discount ? `
-                <tr>
-                    <td>Discount:</td>
-                    <td class="text-right">-${formatCurrency(data.discount)}</td>
-                </tr>
-                ` : ''}
-                <tr>
-                    <td>Tax:</td>
-                    <td class="text-right">${formatCurrency(data.tax)}</td>
-                </tr>
-                <tr>
-                    <td><strong>Total Amount:</strong></td>
-                    <td class="text-right"><strong>${formatCurrency(data.total)}</strong></td>
-                </tr>
-            </table>
-        </div>
-
+        ${data.payments && data.payments.length > 0 ? `
         <div class="payment-info">
-            <h3>Payment Information</h3>
-            <p><strong>Amount Paid:</strong> ${formatCurrency(data.amountPaid)}</p>
-            <p><strong>Status:</strong> ${data.status}</p>
-            ${data.amountPaid < data.total ? 
-                `<p><strong>Balance Due:</strong> ${formatCurrency(data.total - data.amountPaid)}</p>` 
-                : '<p><strong>Status:</strong> Paid in Full</p>'
-            }
-            ${data.payments && data.payments.length > 0 ? `
-                <div class="mt-3">
-                    <strong>Payment History:</strong>
-                    ${data.payments.map(payment => `
-                        <p class="text-sm">Payment on ${new Date(payment.paymentDate).toLocaleDateString()}: ${formatCurrency(payment.amountPaid)}</p>
-                    `).join('')}
-                </div>
-            ` : ''}
+            <h3>Payment History</h3>
+            ${data.payments.map(payment => `
+                <p>Payment on ${new Date(payment.paymentDate).toLocaleDateString()}: ${formatMoney(payment.amountPaid)}</p>
+            `).join('')}
         </div>
+        ` : ''}
 
         <footer class="footer">
             <p>Thank you for choosing CellSmart!</p>
