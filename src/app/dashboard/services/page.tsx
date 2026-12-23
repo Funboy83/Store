@@ -236,7 +236,7 @@ export default function ServicesPage() {
                 Add Service
               </Button>
             </DialogTrigger>
-            <DialogContent className="sm:max-w-[600px]">
+            <DialogContent className="sm:max-w-[600px]" confirmClose="typing">
               <DialogHeader>
                 <DialogTitle>
                   {editingService ? 'Edit Service' : 'Add New Service'}

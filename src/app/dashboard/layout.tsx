@@ -9,6 +9,7 @@ import { Header } from '@/components/layout/header';
 import { quickActions, normalizePath } from '@/components/layout/nav-config';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { useIsMobile } from '@/hooks/use-mobile';
+import { UnsavedChangesProvider } from '@/components/shared/unsaved-changes';
 import { cn } from '@/lib/utils';
 // import { ProtectedRoute } from '@/components/auth/protected-route'; // Commented out for development
 
@@ -48,6 +49,7 @@ export default function DashboardLayout({
   }, [isMobile]);
 
   return (
+    <UnsavedChangesProvider>
     <div className="flex h-screen bg-app-bg">
       {/* Desktop sidebar */}
       <MainSidebar isCollapsed={isSidebarCollapsed} className="hidden md:flex" />
@@ -112,5 +114,6 @@ export default function DashboardLayout({
         </button>
       </nav>
     </div>
+    </UnsavedChangesProvider>
   );
 }

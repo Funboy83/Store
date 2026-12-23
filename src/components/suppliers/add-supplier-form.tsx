@@ -105,7 +105,7 @@ export function AddSupplierForm({ open, onOpenChange }: AddSupplierFormProps) {
 
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
-            <DialogContent className="max-w-md">
+            <DialogContent className="max-w-md" confirmClose="typing">
                 <DialogHeader>
                     <DialogTitle>Add New Supplier</DialogTitle>
                     <DialogDescription>

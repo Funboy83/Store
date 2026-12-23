@@ -736,7 +736,7 @@ export function NewJobForm() {
 
       {/* New Customer Dialog */}
       <Dialog open={isNewCustomerDialogOpen} onOpenChange={setIsNewCustomerDialogOpen}>
-        <DialogContent>
+        <DialogContent confirmClose="typing">
           <DialogHeader>
             <DialogTitle>Add New Customer</DialogTitle>
             <DialogDescription>

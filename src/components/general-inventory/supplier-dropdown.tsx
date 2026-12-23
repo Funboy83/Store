@@ -236,7 +236,7 @@ export function SupplierDropdown({ value, onValueChange, placeholder = "Select s
               <Plus className="h-4 w-4" />
             </Button>
           </DialogTrigger>
-          <DialogContent className="max-w-md">
+          <DialogContent className="max-w-md" confirmClose="typing">
             <DialogHeader>
               <DialogTitle>Add New Supplier</DialogTitle>
               <DialogDescription>

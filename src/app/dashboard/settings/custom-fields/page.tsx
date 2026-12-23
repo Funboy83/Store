@@ -246,7 +246,7 @@ export default function CustomFieldsPage() {
               Add Field Template
             </Button>
           </DialogTrigger>
-          <DialogContent className="sm:max-w-[425px]">
+          <DialogContent className="sm:max-w-[425px]" confirmClose="typing">
             <DialogHeader>
               <DialogTitle>
                 {editingTemplate ? "Edit Field Template" : "Create Field Template"}

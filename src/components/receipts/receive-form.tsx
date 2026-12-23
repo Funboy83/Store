@@ -12,6 +12,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { useUnsavedChanges } from '@/components/shared/unsaved-changes';
 import { SupplierPicker } from '@/components/shared/party-pickers';
 import { QuickPicker, type QuickPickerItem } from '@/components/shared/quick-picker';
 import { AddableCombobox } from '@/components/inventory/addable-combobox';
@@ -83,6 +84,11 @@ export function ReceiveForm({ catalog, suppliers: initialSuppliers }: { catalog:
   /** Only one product line is open for editing at a time; the rest show as one-line summaries */
   const [openKey, setOpenKey] = useState<string | null>('line-0');
   const imeiInputs = useRef(new Map<string, HTMLTextAreaElement>());
+
+  // Anything entered so far, compared with how the page opened
+  const entered = JSON.stringify([supplierId, date, reference, notes, lines.map(({ key: _key, ...line }) => line)]);
+  const [openedWith] = useState(entered);
+  useUnsavedChanges(entered !== openedWith);
 
   const catalogById = useMemo(() => new Map(catalog.map(p => [p.id, p])), [catalog]);
   const usedIds = lines.map(l => l.catalogId).join(',');
@@ -499,7 +505,7 @@ export function ReceiveForm({ catalog, suppliers: initialSuppliers }: { catalog:
       </div>
 
       <Dialog open={newProduct !== null} onOpenChange={open => !open && setNewProduct(null)}>
-        <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto p-0">
+        <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto p-0" confirmClose="typing">
           <DialogHeader className="px-6 pt-6">
             <DialogTitle>{newProduct?.fromScan ? `UPC ${newProduct.upc} isn't in the catalog` : 'New phone model'}</DialogTitle>
             <DialogDescription>

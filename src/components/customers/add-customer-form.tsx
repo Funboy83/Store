@@ -53,7 +53,7 @@ export function AddCustomerForm({ isOpen, onOpenChange }: AddCustomerFormProps) 
 
     return (
         <Dialog open={isOpen} onOpenChange={onOpenChange}>
-            <DialogContent>
+            <DialogContent confirmClose="typing">
                 <DialogHeader>
                     <DialogTitle>Add New Customer</DialogTitle>
                     <DialogDescription>

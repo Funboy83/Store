@@ -27,6 +27,7 @@ import { Product, Customer, InvoiceItem, InvoiceDetail, Invoice, Service } from 
 import { cn, formatMoney } from '@/lib/utils';
 import { useToast } from '@/hooks/use-toast';
 import { getLatestInvoiceNumber, sendInvoice, updateInvoice } from '@/lib/actions/invoice';
+import { useUnsavedChanges } from '@/components/shared/unsaved-changes';
 import { CustomerPicker } from '@/components/shared/party-pickers';
 import { Checkbox } from '../ui/checkbox';
 import { InvoicePreview } from './preview';
@@ -93,6 +94,13 @@ export function InvoiceForm({ invoice, inventory, customers: initialCustomers, c
   const [cashAmount, setCashAmount] = useState(0);
   const [cardAmount, setCardAmount] = useState(0);
   
+  // Anything entered so far, compared with how the page opened
+  const entered = JSON.stringify([
+    items, isWalkIn, walkInCustomerName, isWalkIn ? '' : selectedCustomer?.id, dueDate?.getTime(), taxRate, discount, notes, isCashPayment, isCardPayment,
+  ]);
+  const [openedWith] = useState(entered);
+  useUnsavedChanges(entered !== openedWith);
+
   useEffect(() => {
     if (!isEditMode) {
       async function fetchInvoiceNumber() {

@@ -171,7 +171,7 @@ export function AddPartModal({ open, onOpenChange, onPartCreated }: AddPartModal
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="sm:max-w-[600px] max-h-[80vh] overflow-y-auto">
+      <DialogContent className="sm:max-w-[600px] max-h-[80vh] overflow-y-auto" confirmClose="typing">
         <DialogHeader>
           <DialogTitle>Create New Part</DialogTitle>
           <DialogDescription>
