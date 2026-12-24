@@ -31,7 +31,20 @@ export async function getSuppliers(): Promise<Supplier[]> {
     const suppliersCollectionRef = collection(dataDocRef, SUPPLIERS_COLLECTION);
     
     const suppliersQuery = query(suppliersCollectionRef, orderBy('name'));
-    const suppliersSnapshot = await getDocs(suppliersQuery);
+    const [suppliersSnapshot, receiptsSnapshot, ordersSnapshot] = await Promise.all([
+      getDocs(suppliersQuery),
+      getDocs(collection(dataDocRef, 'phone_receipts')),
+      getDocs(collection(dataDocRef, 'purchase-orders')),
+    ]);
+
+    // What was bought from each supplier: phone receipts, and part orders that were received
+    const bought = new Map<string, { orders: number; spent: number }>();
+    [...receiptsSnapshot.docs, ...ordersSnapshot.docs.filter(d => d.data().status === 'committed')].forEach(d => {
+      const { supplierId, totalCost } = d.data();
+      if (!supplierId) return;
+      const sum = bought.get(supplierId) || { orders: 0, spent: 0 };
+      bought.set(supplierId, { orders: sum.orders + 1, spent: sum.spent + (Number(totalCost) || 0) });
+    });
     
     const suppliers: Supplier[] = suppliersSnapshot.docs.map(doc => {
       const data = doc.data();
@@ -48,8 +61,8 @@ export async function getSuppliers(): Promise<Supplier[]> {
         taxId: data.taxId || undefined,
         createdAt: data.createdAt?.toDate?.()?.toISOString() || data.createdAt || new Date().toISOString(),
         updatedAt: data.updatedAt?.toDate?.()?.toISOString() || data.updatedAt || new Date().toISOString(),
-        totalOrders: data.totalOrders || 0,
-        totalSpent: data.totalSpent || 0,
+        totalOrders: bought.get(doc.id)?.orders || 0,
+        totalSpent: bought.get(doc.id)?.spent || 0,
         status: data.status || 'active'
       } as Supplier;
     });

@@ -2,7 +2,9 @@
 "use client"
 
 import { ColumnDef } from "@tanstack/react-table"
+import { useState } from "react"
 import { MoreHorizontal } from "lucide-react"
+import { EditCustomerDialog } from "@/components/shared/edit-contact-dialog"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -15,7 +17,6 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Customer } from "@/lib/types"
-import { useToast } from "@/hooks/use-toast"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { cn } from "@/lib/utils"
@@ -112,10 +113,11 @@ export const columns: ColumnDef<Customer>[] = [
     id: "actions",
     cell: function Actions({ row }) {
       const customer = row.original
-      const { toast } = useToast()
+      const [editing, setEditing] = useState(false)
       const isWalkInCustomer = customer.id === WALK_IN_CUSTOMER_ID;
 
       return (
+        <>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button variant="ghost" className="h-8 w-8 p-0" disabled={isWalkInCustomer}>
@@ -131,21 +133,13 @@ export const columns: ColumnDef<Customer>[] = [
                 Copy customer ID
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem 
-                onSelect={() => toast({ title: "Coming Soon!", description: "Editing customers will be available in a future update."})}
-                disabled={isWalkInCustomer}
-              >
+              <DropdownMenuItem onSelect={() => setEditing(true)} disabled={isWalkInCustomer}>
                 Edit Customer
-              </DropdownMenuItem>
-              <DropdownMenuItem 
-                className="text-destructive" 
-                onSelect={() => toast({ title: "Coming Soon!", description: "Deleting customers will be available in a future update."})}
-                disabled={isWalkInCustomer}
-              >
-                Delete Customer
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+          <EditCustomerDialog customer={customer} open={editing} onOpenChange={setEditing} />
+        </>
       )
     },
   },

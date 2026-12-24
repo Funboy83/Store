@@ -30,8 +30,6 @@ interface AddableComboboxProps {
   defaultValue?: string;
 }
 
-const ADD_NEW_VALUE = '__add_new__';
-
 export function AddableCombobox({
   formControlName,
   label,
@@ -62,20 +60,12 @@ export function AddableCombobox({
 
   const comboboxOptions = useMemo(() => {
     const uniqueOptions = [...new Set(selectedValue ? [...options, selectedValue] : options)]; // Ensure options are unique
-    const opts = uniqueOptions.map(opt => ({ value: opt, label: opt }));
-    opts.push({ value: ADD_NEW_VALUE, label: `+ Add New ${label}...` });
-    return opts;
-  }, [options, label]);
+    return uniqueOptions.map(opt => ({ value: opt, label: opt }));
+  }, [options, selectedValue]);
 
   const handleValueChange = (value: string) => {
-    if (value === ADD_NEW_VALUE) {
-      setIsDialogOpen(true);
-    } else {
-      setSelectedValue(value);
-      if (onChange) {
-        onChange(value);
-      }
-    }
+    setSelectedValue(value);
+    onChange?.(value);
   };
 
   const handleAddNewItem = () => {
@@ -114,6 +104,11 @@ export function AddableCombobox({
           placeholder={`Select a ${label.toLowerCase()}...`}
           searchPlaceholder={`Search ${label.toLowerCase()}s...`}
           emptyPlaceholder="No options found."
+          addNewLabel={`Add new ${label.toLowerCase()}...`}
+          onAddNew={typed => {
+            setNewItemValue(typed);
+            setIsDialogOpen(true);
+          }}
         />
       )}
       <input type="hidden" name={formControlName} value={selectedValue} />

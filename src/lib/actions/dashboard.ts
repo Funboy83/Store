@@ -1,12 +1,14 @@
 'use server';
 
 import { db, isConfigured } from '@/lib/firebase';
-import { collection, getDocs, query, where, doc, orderBy, limit, Timestamp } from 'firebase/firestore';
+import { collection, getDocs, query, where, doc, orderBy, limit, Timestamp, type QuerySnapshot } from 'firebase/firestore';
 
 const DATA_PATH = 'app-data/cellsmart-data';
 const INVOICES_COLLECTION = 'invoices';
 const CUSTOMERS_COLLECTION = 'customers';
 const INVENTORY_COLLECTION = 'inventory';
+const PAYMENTS_COLLECTION = 'payments';
+const CREDIT_NOTES_COLLECTION = 'credit_notes';
 
 export interface DashboardStats {
   totalRevenue: number;
@@ -32,6 +34,31 @@ export interface SalesChartData {
   revenue: number;
 }
 
+/** Local midnight-to-midnight test: a date in the month before the current one. */
+function inLastMonth(date: Date, now = new Date()): boolean {
+  return date >= new Date(now.getFullYear(), now.getMonth() - 1, 1) && date < new Date(now.getFullYear(), now.getMonth(), 1);
+}
+
+/** Cash and card refunds with their dates, to take off revenue. Store credit stays in the store. */
+function moneyRefunds(payments: QuerySnapshot): { date: Date; amount: number }[] {
+  return payments.docs
+    .map(d => d.data())
+    .filter(p => p.type === 'refund' && !p.tenderDetails?.some((t: { method: string }) => t.method === 'StoreCredit'))
+    .map(p => ({ date: p.paymentDate?.toDate?.() ?? new Date(), amount: Math.abs(Number(p.amountPaid) || 0) }));
+}
+
+/** Per exchange invoice, the part covered by the returned item. That money was already counted on the first sale. */
+function exchangeCredits(creditNotes: QuerySnapshot): Map<string, number> {
+  const credits = new Map<string, number>();
+  creditNotes.docs.forEach(d => {
+    const note = d.data();
+    if (note.newExchangeInvoiceId) {
+      credits.set(note.newExchangeInvoiceId, (Number(note.totalCredit) || 0) - (Number(note.remainingCredit) || 0));
+    }
+  });
+  return credits;
+}
+
 export async function getSalesChartData(): Promise<SalesChartData[]> {
   if (!isConfigured) {
     return [];
@@ -42,7 +69,12 @@ export async function getSalesChartData(): Promise<SalesChartData[]> {
     const invoicesCollectionRef = collection(dataDocRef, INVOICES_COLLECTION);
 
     // Get all paid invoices
-    const invoicesSnapshot = await getDocs(invoicesCollectionRef);
+    const [invoicesSnapshot, paymentsSnapshot, creditNotesSnapshot] = await Promise.all([
+      getDocs(invoicesCollectionRef),
+      getDocs(collection(dataDocRef, PAYMENTS_COLLECTION)),
+      getDocs(collection(dataDocRef, CREDIT_NOTES_COLLECTION)),
+    ]);
+    const credits = exchangeCredits(creditNotesSnapshot);
     
     // Filter paid invoices and group by month
     const monthlyRevenue = new Map<string, number>();
@@ -67,12 +99,18 @@ export async function getSalesChartData(): Promise<SalesChartData[]> {
         // Only include invoices from current year
         if (invoiceDate.getFullYear() === currentYear) {
           const monthName = months[invoiceDate.getMonth()];
-          const revenue = invoice.amountPaid || invoice.total || 0;
+          const revenue = (invoice.amountPaid || 0) - (credits.get(doc.id) || 0);
           
           const currentRevenue = monthlyRevenue.get(monthName) || 0;
           monthlyRevenue.set(monthName, currentRevenue + revenue);
         }
       }
+    });
+
+    moneyRefunds(paymentsSnapshot).forEach(({ date, amount }) => {
+      if (date.getFullYear() !== currentYear) return;
+      const monthName = months[date.getMonth()];
+      monthlyRevenue.set(monthName, (monthlyRevenue.get(monthName) || 0) - amount);
     });
 
     // Convert to array format for chart
@@ -164,7 +202,9 @@ export async function getDashboardStats(): Promise<DashboardStats> {
     const [
       allInvoicesSnapshot,
       customersSnapshot,
-      inventorySnapshot
+      inventorySnapshot,
+      paymentsSnapshot,
+      creditNotesSnapshot
     ] = await Promise.all([
       // All invoices (we'll filter client-side to avoid complex queries)
       getDocs(invoicesCollectionRef),
@@ -173,14 +213,16 @@ export async function getDashboardStats(): Promise<DashboardStats> {
       getDocs(customersCollectionRef),
       
       // All inventory
-      getDocs(inventoryCollectionRef)
+      getDocs(inventoryCollectionRef),
+
+      getDocs(collection(dataDocRef, PAYMENTS_COLLECTION)),
+      getDocs(collection(dataDocRef, CREDIT_NOTES_COLLECTION))
     ]);
+    const credits = exchangeCredits(creditNotesSnapshot);
 
     // Get current month dates for client-side filtering
     const now = new Date();
     const currentMonthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-    const lastMonthStart = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    const lastMonthEnd = new Date(now.getFullYear(), now.getMonth(), 0);
 
     // Filter and calculate metrics client-side
     let totalRevenue = 0;
@@ -199,7 +241,7 @@ export async function getDashboardStats(): Promise<DashboardStats> {
       const invoiceDate = invoice.createdAt?.toDate ? invoice.createdAt.toDate() : new Date();
       
       if (invoice.status === 'Paid' || invoice.status === 'Partial') {
-        const amount = invoice.amountPaid || 0;
+        const amount = (invoice.amountPaid || 0) - (credits.get(doc.id) || 0);
         totalRevenue += amount;
         totalSales += 1;
 
@@ -210,11 +252,17 @@ export async function getDashboardStats(): Promise<DashboardStats> {
         }
 
         // Check if it's last month
-        if (invoiceDate >= lastMonthStart && invoiceDate <= lastMonthEnd) {
+        if (inLastMonth(invoiceDate, now)) {
           lastMonthRevenue += amount;
           lastMonthSales += 1;
         }
       }
+    });
+
+    moneyRefunds(paymentsSnapshot).forEach(({ date, amount }) => {
+      totalRevenue -= amount;
+      if (date >= currentMonthStart) currentMonthRevenue -= amount;
+      if (inLastMonth(date, now)) lastMonthRevenue -= amount;
     });
 
     // Calculate customer metrics
@@ -229,7 +277,7 @@ export async function getDashboardStats(): Promise<DashboardStats> {
         currentMonthCustomers += 1;
       }
 
-      if (customerDate >= lastMonthStart && customerDate <= lastMonthEnd) {
+      if (inLastMonth(customerDate, now)) {
         lastMonthCustomers += 1;
       }
     });

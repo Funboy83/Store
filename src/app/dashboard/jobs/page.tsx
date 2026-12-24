@@ -10,10 +10,19 @@ import { getRepairJobs } from '@/lib/actions/repair-jobs';
 import { JobsTable } from '@/components/repairs/jobs-table';
 import { RepairJob } from '@/lib/types';
 
+type JobFilter = 'unpaid' | 'progress' | 'ready' | 'paid';
+
 export default function JobsPage() {
   const [jobs, setJobs] = useState<RepairJob[]>([]);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<'unpaid' | 'paid' | 'ready'>('unpaid');
+  const [filter, setFilter] = useState<JobFilter>('unpaid');
+
+  // Links from the Repair Board open one of the tabs directly
+  useEffect(() => {
+    const status = new URLSearchParams(window.location.search).get('status');
+    if (status === 'in-progress') setFilter('progress');
+    if (status === 'ready-for-pickup') setFilter('ready');
+  }, []);
 
   useEffect(() => {
     const loadJobs = async () => {
@@ -37,6 +46,8 @@ export default function JobsPage() {
         return job.isPaid;
       case 'ready':
         return job.status === 'Ready for Pickup';
+      case 'progress':
+        return job.status === 'In Progress';
       case 'unpaid':
       default:
         return !job.isPaid;
@@ -49,6 +60,8 @@ export default function JobsPage() {
         return 'Paid Jobs';
       case 'ready':
         return 'Ready for Pickup';
+      case 'progress':
+        return 'In Progress';
       case 'unpaid':
       default:
         return 'Unpaid Jobs';
@@ -83,18 +96,19 @@ export default function JobsPage() {
       />
 
       {/* Filter tabs */}
-      <div className="inline-flex w-fit rounded-xl border bg-muted/60 p-1">
+      <div className="inline-flex w-fit max-w-full overflow-x-auto rounded-xl border bg-muted/60 p-1">
         {([
           ['unpaid', 'Unpaid'],
-          ['paid', 'Paid'],
+          ['progress', 'In Progress'],
           ['ready', 'Ready for Pickup'],
+          ['paid', 'Paid'],
         ] as const).map(([key, label]) => (
           <button
             key={key}
             type="button"
             onClick={() => setFilter(key)}
             className={cn(
-              'rounded-lg px-3 py-1.5 text-sm font-medium transition-all',
+              'whitespace-nowrap rounded-lg px-3 py-1.5 text-sm font-medium transition-all',
               filter === key ? 'bg-background text-foreground shadow-soft' : 'text-muted-foreground hover:text-foreground'
             )}
           >

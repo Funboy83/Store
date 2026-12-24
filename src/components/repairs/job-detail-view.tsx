@@ -31,12 +31,16 @@ import { PartPickerModal } from '@/components/parts/part-picker-modal';
 import { GenerateInvoiceDialog } from './generate-invoice';
 import { getParts } from '@/lib/actions/parts';
 import { addPartToJob, removePartFromJob } from '@/lib/actions/repair-jobs';
+import { repairTotals } from '@/lib/repair-totals';
 import { useToast } from '@/hooks/use-toast';
 import { printRepairInvoiceThermal, InvoicePrintData } from '@/lib/print-templates';
 
 interface JobDetailViewProps {
   job: RepairJob;
-  onUpdate?: (updatedJob: RepairJob) => void;
+  /** Save edits to the job */
+  onUpdate?: (updatedJob: RepairJob) => Promise<boolean>;
+  /** The server already saved this change (parts); just show it */
+  onSaved?: (updatedJob: RepairJob) => void;
 }
 
 const jobStatuses: JobStatus[] = [
@@ -44,7 +48,6 @@ const jobStatuses: JobStatus[] = [
   'In Progress',
   'Ready for Pickup',
   'Completed',
-  'Paid',
 ];
 
 const getStatusColor = (status: JobStatus) => {
@@ -64,7 +67,7 @@ const getStatusColor = (status: JobStatus) => {
   }
 };
 
-export function JobDetailView({ job, onUpdate }: JobDetailViewProps) {
+export function JobDetailView({ job, onUpdate, onSaved }: JobDetailViewProps) {
   const { toast } = useToast();
   const router = useRouter();
   const [isEditing, setIsEditing] = useState(false);
@@ -91,49 +94,40 @@ export function JobDetailView({ job, onUpdate }: JobDetailViewProps) {
     setIsEditing(true);
   };
 
-  const handleSave = () => {
-    onUpdate?.(editedJob);
-    setIsEditing(false);
+  const handleSave = async () => {
+    if (!Number.isFinite(editedJob.estimatedCost)) {
+      toast({ title: 'Estimated cost is missing', variant: 'destructive' });
+      return;
+    }
+    if (await onUpdate?.(editedJob)) setIsEditing(false);
   };
 
   const handleCancel = () => {
-    setEditedJob(job);
+    setEditedJob({ ...job, usedServices: job.usedServices || [] });
     setIsEditing(false);
   };
 
-  const addTechnicianNote = () => {
-    if (newNote.trim()) {
-      setEditedJob({
-        ...editedJob,
-        technicianNotes: [...editedJob.technicianNotes, newNote.trim()],
-      });
-      setNewNote('');
-    }
+  // While editing, notes are saved with everything else. Otherwise they are saved right away.
+  const addNote = async (field: 'technicianNotes' | 'internalNotes', text: string, clear: () => void) => {
+    const note = text.trim();
+    if (!note) return;
+    const updated = { ...editedJob, [field]: [...(editedJob[field] || []), note] };
+    if (!isEditing && !(await onUpdate?.(updated))) return;
+    setEditedJob(updated);
+    clear();
   };
-
-  const addInternalNote = () => {
-    if (newInternalNote.trim()) {
-      setEditedJob({
-        ...editedJob,
-        internalNotes: [...editedJob.internalNotes, newInternalNote.trim()],
-      });
-      setNewInternalNote('');
-    }
-  };
+  const addTechnicianNote = () => addNote('technicianNotes', newNote, () => setNewNote(''));
+  const addInternalNote = () => addNote('internalNotes', newInternalNote, () => setNewInternalNote(''));
 
   const handlePrintInvoice = () => {
     if (!job.isPaid) return;
 
     try {
-      // Calculate costs using services
-      const partsPrice = job.usedParts?.reduce((total, part) => total + (part.price * part.quantity), 0) || 0;
-      const servicesCost = job.usedServices?.reduce((total, service) => total + service.total, 0) || 0;
-      const laborCost = servicesCost || job.laborCost || 0;
-      const totalAmount = partsPrice + laborCost;
+      const { partsPrice, laborCost, totalAmount } = repairTotals(job);
 
       const printData: InvoicePrintData = {
         jobId: job.jobId,
-        invoiceNumber: `REP-${job.jobId}`, // Use job ID as invoice number for display
+        invoiceNumber: job.jobId,
         customerName: job.customerName,
         customerPhone: job.customerPhone,
         deviceInfo: `${job.deviceMake} ${job.deviceModel}`,
@@ -144,7 +138,7 @@ export function JobDetailView({ job, onUpdate }: JobDetailViewProps) {
         paymentMethod: 'Paid', // Since it's already paid
         paidAmount: totalAmount,
         profit: 0, // We don't calculate profit in the print view
-        createdAt: job.createdAt,
+        createdAt: job.paidAt || job.completedAt || job.createdAt,
         usedParts: job.usedParts?.map(part => ({
           partName: part.partName,
           quantity: part.quantity,
@@ -194,39 +188,18 @@ export function JobDetailView({ job, onUpdate }: JobDetailViewProps) {
       const result = await addPartToJob(job.id, part.id, 1);
       
       if (result.success) {
-        // Update local state to reflect the change immediately
-        const existingPartIndex = editedJob.usedParts.findIndex(p => p.partId === part.id);
-        
-        if (existingPartIndex >= 0) {
-          // Update existing part quantity
-          const updatedParts = [...editedJob.usedParts];
-          updatedParts[existingPartIndex] = {
-            ...updatedParts[existingPartIndex],
-            quantity: updatedParts[existingPartIndex].quantity + 1,
-            total: (updatedParts[existingPartIndex].quantity + 1) * updatedParts[existingPartIndex].price
-          };
-          setEditedJob({ ...editedJob, usedParts: updatedParts });
-        } else {
-          // Add new part
-          const newUsedPart: UsedPart = {
-            partId: part.id,
-            partName: part.name,
-            quantity: 1,
-            cost: part.avgCost || 0,
-            price: part.price || 0,
-            total: part.price || 0
-          };
-          setEditedJob({ 
-            ...editedJob, 
-            usedParts: [...editedJob.usedParts, newUsedPart] 
-          });
-        }
-        
-        // Notify parent component of the change
-        if (onUpdate) {
-          onUpdate(editedJob);
-        }
-        
+        const existing = editedJob.usedParts.find(p => p.partId === part.id);
+        const usedParts: UsedPart[] = existing
+          ? editedJob.usedParts.map(p =>
+              p.partId === part.id ? { ...p, quantity: p.quantity + 1, total: (p.quantity + 1) * p.price } : p
+            )
+          : [
+              ...editedJob.usedParts,
+              { partId: part.id, partName: part.name, quantity: 1, cost: part.avgCost || 0, price: part.price || 0, total: part.price || 0 },
+            ];
+        setEditedJob({ ...editedJob, usedParts });
+        onSaved?.({ ...job, usedParts });
+
         toast({
           title: 'Part Added',
           description: `${part.name} has been added to the job`,
@@ -252,9 +225,7 @@ export function JobDetailView({ job, onUpdate }: JobDetailViewProps) {
 
   const handleRemovePart = async (partId: string, partName: string) => {
     try {
-      console.log('Removing part:', partId, partName, 'from job:', job.id);
       const result = await removePartFromJob(job.id, partId, 1);
-      console.log('Remove result:', result);
       
       if (result.success) {
         // Update local state to reflect the change immediately
@@ -276,13 +247,8 @@ export function JobDetailView({ job, onUpdate }: JobDetailViewProps) {
             updatedParts.splice(existingPartIndex, 1);
           }
           
-          const newEditedJob = { ...editedJob, usedParts: updatedParts };
-          setEditedJob(newEditedJob);
-          
-          // Notify parent component of the change
-          if (onUpdate) {
-            onUpdate(newEditedJob);
-          }
+          setEditedJob({ ...editedJob, usedParts: updatedParts });
+          onSaved?.({ ...job, usedParts: updatedParts });
           
           toast({
             title: 'Part Removed',
@@ -309,19 +275,19 @@ export function JobDetailView({ job, onUpdate }: JobDetailViewProps) {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center space-x-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-3xl font-bold">{job.jobId}</h1>
           <Badge variant={getStatusColor(editedJob.status)} className="text-sm">
             {editedJob.status}
           </Badge>
           {job.isPaid && (
             <Badge variant="default" className="text-sm bg-green-600 hover:bg-green-700">
-              PAID - READ ONLY
+              Read only
             </Badge>
           )}
         </div>
-        <div className="flex items-center space-x-2">
+        <div className="flex flex-wrap items-center gap-2">
           {!isEditing ? (
             <>
               <Button 
@@ -338,10 +304,6 @@ export function JobDetailView({ job, onUpdate }: JobDetailViewProps) {
                 <GenerateInvoiceDialog 
                   job={job}
                   onInvoiceGenerated={() => {
-                    // Refresh the job data after invoice is generated
-                    if (onUpdate) {
-                      onUpdate({ ...job, status: 'Paid', isPaid: true });
-                    }
                     // Navigate back to jobs page to prevent further editing
                     router.push('/dashboard/jobs');
                   }}
@@ -394,8 +356,10 @@ export function JobDetailView({ job, onUpdate }: JobDetailViewProps) {
                   <Label>Phone Number</Label>
                   <div className="flex items-center space-x-2">
                     <span>{job.customerPhone}</span>
-                    <Button variant="ghost" size="sm">
-                      <Phone className="h-4 w-4" />
+                    <Button variant="ghost" size="sm" asChild>
+                      <a href={`tel:${job.customerPhone}`} aria-label={`Call ${job.customerName}`}>
+                        <Phone className="h-4 w-4" />
+                      </a>
                     </Button>
                   </div>
                 </div>
@@ -492,7 +456,7 @@ export function JobDetailView({ job, onUpdate }: JobDetailViewProps) {
                     <Input
                       type="number"
                       step="0.01"
-                      value={editedJob.estimatedCost}
+                      value={Number.isFinite(editedJob.estimatedCost) ? editedJob.estimatedCost : ''}
                       onChange={(e) => 
                         setEditedJob({
                           ...editedJob, 
@@ -598,17 +562,17 @@ export function JobDetailView({ job, onUpdate }: JobDetailViewProps) {
                 </div>
               ))}
               
-              <div className="flex space-x-2">
+              {!job.isPaid && <div className="flex space-x-2">
                 <Input
                   placeholder="Add technician note..."
                   value={newNote}
                   onChange={(e) => setNewNote(e.target.value)}
                   onKeyPress={(e) => e.key === 'Enter' && addTechnicianNote()}
                 />
-                <Button onClick={addTechnicianNote} size="sm">
+                <Button onClick={addTechnicianNote} size="sm" aria-label="Add technician note">
                   <Plus className="h-4 w-4" />
                 </Button>
-              </div>
+              </div>}
             </CardContent>
           </Card>
         </div>
@@ -674,10 +638,10 @@ export function JobDetailView({ job, onUpdate }: JobDetailViewProps) {
                         <div className="flex-1">
                           <div className="font-medium text-sm">{part.partName}</div>
                           <div className="text-xs text-muted-foreground">
-                            Qty: {part.quantity} • Cost: ${part.cost} • Price: ${part.price}
+                            Qty: {part.quantity} • Cost: ${part.cost.toFixed(2)} • Price: ${part.price.toFixed(2)}
                           </div>
                           <div className="text-sm font-medium mt-1">
-                            Total: ${part.total}
+                            Total: ${part.total.toFixed(2)}
                           </div>
                         </div>
                         {isEditing && (
@@ -722,17 +686,17 @@ export function JobDetailView({ job, onUpdate }: JobDetailViewProps) {
                 </div>
               ))}
               
-              <div className="flex space-x-2">
+              {!job.isPaid && <div className="flex space-x-2">
                 <Input
                   placeholder="Add internal note..."
                   value={newInternalNote}
                   onChange={(e) => setNewInternalNote(e.target.value)}
                   onKeyPress={(e) => e.key === 'Enter' && addInternalNote()}
                 />
-                <Button onClick={addInternalNote} size="sm">
+                <Button onClick={addInternalNote} size="sm" aria-label="Add internal note">
                   <Plus className="h-4 w-4" />
                 </Button>
-              </div>
+              </div>}
             </CardContent>
           </Card>
         </div>

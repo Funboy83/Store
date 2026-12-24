@@ -60,7 +60,7 @@ export default function AddPartPage() {
     setLoading(true);
     
     try {
-      await createPart({
+      const result = await createPart({
         name: formData.name,
         partNumber: formData.partNumber || undefined,
         brand: formData.brand && formData.brand !== 'none' ? formData.brand : undefined,
@@ -73,6 +73,7 @@ export default function AddPartPage() {
         notes: formData.notes || undefined,
         customFields: Object.keys(formData.customFields).length > 0 ? formData.customFields : undefined
       });
+      if (!result.success) throw new Error(result.error);
 
       toast({
         title: "Success",

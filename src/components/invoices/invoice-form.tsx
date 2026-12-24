@@ -32,6 +32,7 @@ import { CustomerPicker } from '@/components/shared/party-pickers';
 import { Checkbox } from '../ui/checkbox';
 import { InvoicePreview } from './preview';
 import { imeiFromInvoiceItem, normalizeImei, splitCodes } from '@/lib/imei';
+import { todayIso } from '@/lib/warranty-utils';
 import { catalogDisplayName, findCatalogByCode } from '@/lib/catalog-utils';
 import {
   MAX_PHONES_PER_INVOICE,
@@ -408,7 +409,7 @@ export function InvoiceForm({ invoice, inventory, customers: initialCustomers, c
           tax: taxAmount,
           discount: discountAmount,
           total,
-          issueDate: new Date().toISOString().split('T')[0],
+          issueDate: todayIso(),
           dueDate: dueDate ? format(dueDate, 'yyyy-MM-dd') : '',
           summary: notes,
           status: 'Draft', // Status is determined on the server now
@@ -425,7 +426,7 @@ export function InvoiceForm({ invoice, inventory, customers: initialCustomers, c
         });
 
         if (result.success) {
-          toast({ title: 'Invoice Sent!', description: `Invoice ${invoiceNumber} has been created.` });
+          toast({ title: 'Invoice Sent!', description: `Invoice ${result.invoiceNumber ?? invoiceNumber} has been created.` });
           router.push('/dashboard/invoices');
         } else {
           toast({ title: 'Error', description: result.error, variant: 'destructive' });
@@ -450,7 +451,7 @@ export function InvoiceForm({ invoice, inventory, customers: initialCustomers, c
     tax: taxAmount,
     discount: discountAmount,
     total,
-    issueDate: invoice?.issueDate || new Date().toISOString().split('T')[0],
+    issueDate: invoice?.issueDate || todayIso(),
     dueDate: dueDate ? format(dueDate, 'yyyy-MM-dd') : '',
     status: invoice?.status || 'Draft',
     summary: notes,

@@ -3,35 +3,27 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { getRepairCustomers } from '@/lib/repair-customer-integration';
-import { getJobsByCustomerId } from '@/lib/actions/repair-jobs';
+import { getRepairJobs } from '@/lib/actions/repair-jobs';
 import { Search, Phone, Plus, Eye, Users } from 'lucide-react';
 import Link from 'next/link';
+import { matchScore } from '@/lib/search-utils';
 import { LinkJobsButton } from '@/components/repairs/link-jobs-button';
 
-export default async function RepairCustomersPage() {
+export default async function RepairCustomersPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
+  const { q = '' } = await searchParams;
   // Get all repair customers
   const repairCustomers = await getRepairCustomers();
   
-  // Get customers with their real job history details from Firestore
-  const allCustomers = await Promise.all(
-    repairCustomers.map(async (customer) => {
-      const jobHistory = await getJobsByCustomerId(customer.id);
-      return {
-        ...customer,
-        jobHistory: jobHistory,
-      };
-    })
-  );
-
-  // Filter to only show customers with at least one job
-  const customers = allCustomers.filter(customer => 
-    customer.jobHistory.length > 0
-  );
+  // Only customers with at least one job, matching the search
+  const jobs = await getRepairJobs();
+  const customers = repairCustomers
+    .map(customer => ({ ...customer, jobHistory: jobs.filter(job => job.customerId === customer.id) }))
+    .filter(customer => customer.jobHistory.length > 0 && matchScore(q, { name: customer.name, phone: customer.phone, extra: [customer.email] }) > 0);
 
   return (
-    <div className="p-6 space-y-6">
+    <div className="space-y-6 sm:p-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Customers</h1>
           <p className="text-muted-foreground">
@@ -52,13 +44,17 @@ export default async function RepairCustomersPage() {
       {/* Search */}
       <Card>
         <CardContent className="pt-6">
-          <div className="flex items-center space-x-2">
+          <form className="flex items-center space-x-2">
             <Search className="h-4 w-4 text-muted-foreground" />
-            <Input 
+            <Input
+              name="q"
+              defaultValue={q}
+              aria-label="Search customers"
               placeholder="Search customers by name or phone..." 
               className="flex-1"
             />
-          </div>
+            <Button type="submit" variant="outline">Search</Button>
+          </form>
         </CardContent>
       </Card>
 
@@ -120,9 +116,11 @@ export default async function RepairCustomersPage() {
 
               {/* Actions */}
               <div className="flex space-x-2">
-                <Button variant="outline" size="sm" className="flex-1">
-                  <Phone className="h-3 w-3 mr-1" />
-                  Call
+                <Button variant="outline" size="sm" className="flex-1" asChild>
+                  <a href={`tel:${customer.phone}`}>
+                    <Phone className="h-3 w-3 mr-1" />
+                    Call
+                  </a>
                 </Button>
                 <Button variant="outline" size="sm" className="flex-1" asChild>
                   <Link href={`/dashboard/customers/${customer.id}`}>

@@ -16,7 +16,7 @@ export function JobDetailWrapper({ initialJob }: JobDetailWrapperProps) {
   const router = useRouter();
   const { toast } = useToast();
 
-  const handleJobUpdate = async (updatedJob: RepairJob) => {
+  const handleJobUpdate = async (updatedJob: RepairJob): Promise<boolean> => {
     try {
       // Save the changes to the database
       const result = await updateRepairJob(updatedJob.id, {
@@ -40,6 +40,7 @@ export function JobDetailWrapper({ initialJob }: JobDetailWrapperProps) {
         
         // Refresh the page data to get latest from server
         router.refresh();
+        return true;
       } else {
         toast({
           title: 'Error',
@@ -55,12 +56,14 @@ export function JobDetailWrapper({ initialJob }: JobDetailWrapperProps) {
         variant: 'destructive',
       });
     }
+    return false;
   };
 
   return (
     <JobDetailView 
       job={job}
       onUpdate={handleJobUpdate}
+      onSaved={setJob}
     />
   );
 }

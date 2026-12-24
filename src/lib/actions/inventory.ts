@@ -64,10 +64,6 @@ export async function getInventory(): Promise<Product[]> {
     const snapshot = await getDocs(inventoryCollectionRef);
     
     console.log('📦 Found inventory items:', snapshot.docs.length);
-    snapshot.docs.forEach((doc, index) => {
-      console.log(`📱 Item ${index + 1}:`, doc.id, doc.data().brand, doc.data().model, doc.data().imei);
-    });
-    
     return snapshot.docs.map(doc => {
       const data = doc.data();
       return { 
@@ -79,7 +75,7 @@ export async function getInventory(): Promise<Product[]> {
     });
   } catch (error) {
     console.error('Error fetching inventory:', error);
-    return MOCK_PRODUCTS;
+    return []; // never sample phones: they would look like real stock
   }
 }
 

@@ -8,7 +8,7 @@ import { Supplier } from '@/lib/types';
 import { AddSupplierForm } from '@/components/suppliers';
 import { useState, useMemo } from 'react';
 import { Card, CardContent } from '@/components/ui/card';
-import { useRouter } from 'next/navigation';
+import { EditSupplierDialog } from '@/components/shared/edit-contact-dialog';
 
 interface SupplierTableProps {
     suppliers: Supplier[];
@@ -20,7 +20,7 @@ interface SupplierTableProps {
 export function SupplierTable({ suppliers, showAddSupplierButton = true, onRowClick, hideActions }: SupplierTableProps) {
     const [isAddSupplierOpen, setIsAddSupplierOpen] = useState(false);
     const [filter, setFilter] = useState<'all' | 'active'>('all');
-    const router = useRouter();
+    const [editing, setEditing] = useState<Supplier | null>(null);
 
     const filteredSuppliers = useMemo(() => {
         if (filter === 'active') {
@@ -33,7 +33,7 @@ export function SupplierTable({ suppliers, showAddSupplierButton = true, onRowCl
         if (onRowClick) {
             onRowClick(supplier);
         } else {
-            router.push(`/dashboard/suppliers/${supplier.id}`);
+            setEditing(supplier);
         }
     };
 
@@ -84,6 +84,9 @@ export function SupplierTable({ suppliers, showAddSupplierButton = true, onRowCl
                 open={isAddSupplierOpen}
                 onOpenChange={setIsAddSupplierOpen}
             />
+            {editing && (
+                <EditSupplierDialog supplier={editing} open onOpenChange={open => !open && setEditing(null)} />
+            )}
         </>
     );
 }

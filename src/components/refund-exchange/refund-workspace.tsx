@@ -17,14 +17,19 @@ import { useToast } from '@/hooks/use-toast';
 import { Loader2, Plus, Tag, Trash2 } from 'lucide-react';
 import type { InvoiceDetail, InvoiceItem, Customer, Product } from '@/lib/types';
 import { processRefundExchange } from '@/lib/actions/refund';
+import { refundValue } from '@/lib/refund-value';
+import { todayIso } from '@/lib/warranty-utils';
+import { WALK_IN_CUSTOMER_ID } from '@/lib/walk-in';
 
 interface RefundWorkspaceProps {
   originalInvoice: InvoiceDetail;
   customer: Customer;
   inventory: Product[];
+  /** Lines given back earlier; they can't be returned again */
+  returnedItemIds: string[];
 }
 
-export function RefundWorkspace({ originalInvoice, customer, inventory }: RefundWorkspaceProps) {
+export function RefundWorkspace({ originalInvoice, customer, inventory, returnedItemIds }: RefundWorkspaceProps) {
   const router = useRouter();
   const { toast } = useToast();
   const [isSaving, startSavingTransition] = useTransition();
@@ -36,12 +41,13 @@ export function RefundWorkspace({ originalInvoice, customer, inventory }: Refund
 
   const [isInventoryPickerOpen, setIsInventoryPickerOpen] = useState(false);
 
+  const isWalkIn = customer.id === WALK_IN_CUSTOMER_ID;
   const [paymentMade, setPaymentMade] = useState({ cash: 0, card: 0 });
-  const [refundMethod, setRefundMethod] = useState<'Cash' | 'Card' | 'StoreCredit'>('StoreCredit');
+  const [refundMethod, setRefundMethod] = useState<'Cash' | 'Card' | 'StoreCredit'>(isWalkIn ? 'Cash' : 'StoreCredit');
 
-  const totalCredit = useMemo(() => returnedItems.reduce((acc, item) => acc + item.total, 0), [returnedItems]);
+  const totalCredit = useMemo(() => returnedItems.reduce((acc, item) => acc + refundValue(originalInvoice, item), 0), [returnedItems, originalInvoice]);
   const exchangeTotal = useMemo(() => exchangeItems.reduce((acc, item) => acc + item.total, 0), [exchangeItems]);
-  const finalBalance = exchangeTotal - totalCredit;
+  const finalBalance = Math.round((exchangeTotal - totalCredit) * 100) / 100;
 
   const handleReturnToggle = (item: InvoiceItem) => {
     setReturnedItems(prev => {
@@ -114,6 +120,7 @@ export function RefundWorkspace({ originalInvoice, customer, inventory }: Refund
         customer,
         paymentMade,
         refundMethod: finalBalance < 0 ? refundMethod : undefined,
+        today: todayIso(),
       });
 
       if (result.success) {
@@ -141,13 +148,15 @@ export function RefundWorkspace({ originalInvoice, customer, inventory }: Refund
                     <Checkbox
                       id={`return-${item.id}`}
                       checked={returnedItems.some(ri => ri.id === item.id)}
+                      disabled={returnedItemIds.includes(item.id)}
                       onCheckedChange={() => handleReturnToggle(item)}
                     />
                     <Label htmlFor={`return-${item.id}`} className="flex-1 cursor-pointer">
                       <p className="font-semibold">{item.productName}</p>
                       <p className="text-xs text-muted-foreground">{item.description}</p>
+                      {returnedItemIds.includes(item.id) && <p className="text-xs font-medium text-destructive">Already returned</p>}
                     </Label>
-                    <p className="font-medium">{new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(item.total)}</p>
+                    <p className="font-medium">{new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(refundValue(originalInvoice, item))}</p>
                   </div>
                 ))}
               </div>
@@ -234,7 +243,7 @@ export function RefundWorkspace({ originalInvoice, customer, inventory }: Refund
                                 <SelectValue placeholder="Select method" />
                             </SelectTrigger>
                             <SelectContent>
-                                <SelectItem value="StoreCredit">Store Credit</SelectItem>
+                                {!isWalkIn && <SelectItem value="StoreCredit">Store Credit</SelectItem>}
                                 <SelectItem value="Cash">Refund as Cash</SelectItem>
                                 <SelectItem value="Card">Return to Card</SelectItem>
                             </SelectContent>

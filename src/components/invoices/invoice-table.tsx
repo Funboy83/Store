@@ -152,7 +152,7 @@ export function InvoiceTable({ invoices, title = "Invoices", onArchive, showRefu
                               <DropdownMenuItem onSelect={() => setQuickViewInvoice(invoice)}>
                                 View Invoice
                               </DropdownMenuItem>
-                              {invoice.status !== 'Paid' && (
+                              {(invoice.status === 'Unpaid' || invoice.status === 'Draft') && (
                                 <DropdownMenuItem asChild>
                                     <Link href={`/dashboard/invoices/${invoice.id}/edit`}>Edit Invoice</Link>
                                 </DropdownMenuItem>

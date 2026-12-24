@@ -5,29 +5,29 @@ import { notFound } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
-import { ArrowLeft, Mail, Phone, Edit, DollarSign, CreditCard } from 'lucide-react';
+import { ArrowLeft, Mail, MapPin, Phone, CreditCard } from 'lucide-react';
 import Link from 'next/link';
 import { InvoiceTable } from '@/components/invoices/invoice-table';
+import { EditCustomerButton, SendReminderButton } from '@/components/customers/customer-actions';
 import { Separator } from '@/components/ui/separator';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
-import type { InvoiceDetail } from '@/lib/types';
+import { isWalkIn } from '@/lib/walk-in';
 
-const WALK_IN_CUSTOMER_ID = 'Aj0l1O2kJcvlF3J0uVMX';
-
-export default async function CustomerDetailsPage({ params }: { params: { id: string } }) {
-  const data = await getCustomerDetails(params.id);
+export default async function CustomerDetailsPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const data = await getCustomerDetails(id);
 
   if (!data) {
     notFound();
   }
 
   const { customer, invoices } = data;
-  const isWalkInCustomer = customer.id === WALK_IN_CUSTOMER_ID;
+  const isWalkInCustomer = isWalkIn(customer.id);
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-4">
         <Link href="/dashboard/customers" passHref>
           <Button variant="outline" size="icon">
             <ArrowLeft className="h-4 w-4" />
@@ -36,27 +36,21 @@ export default async function CustomerDetailsPage({ params }: { params: { id: st
         </Link>
         <h1 className="text-2xl font-bold tracking-tight">Customer Details</h1>
         {!isWalkInCustomer && (
-          <div className="ml-auto flex items-center gap-2">
-            <Button variant="outline">
-              <DollarSign className="mr-2 h-4 w-4" />
-              Send Reminder
-            </Button>
+          <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
+            <SendReminderButton customer={customer} />
             <Link href={`/dashboard/customers/${customer.id}/payment`} passHref>
               <Button variant="outline">
                 <CreditCard className="mr-2 h-4 w-4" />
                 Payment
               </Button>
             </Link>
-            <Button variant="outline">
-              <Edit className="mr-2 h-4 w-4" />
-              Edit Customer
-            </Button>
+            <EditCustomerButton customer={customer} />
           </div>
         )}
       </div>
       
       <Card>
-        <CardHeader className="flex flex-row items-start gap-4 space-y-0 pb-4">
+        <CardHeader className="flex flex-row flex-wrap items-start gap-4 space-y-0 pb-4">
           <Avatar className="w-16 h-16 text-2xl">
             <AvatarFallback>{customer.name.charAt(0)}</AvatarFallback>
           </Avatar>
@@ -66,9 +60,10 @@ export default async function CustomerDetailsPage({ params }: { params: { id: st
               <Badge className={cn('text-base', customer.status === 'active' ? 'bg-green-600' : 'bg-gray-500')}>{customer.status}</Badge>
             </div>
             <div className="mt-1 text-sm text-muted-foreground">
-              <div className="flex items-center gap-4">
-                <span className="flex items-center gap-1.5"><Mail className="h-4 w-4" /> {customer.email}</span>
-                <span className="flex items-center gap-1.5"><Phone className="h-4 w-4" /> {customer.phone}</span>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                {customer.email && <a href={`mailto:${customer.email}`} className="flex items-center gap-1.5"><Mail className="h-4 w-4" /> {customer.email}</a>}
+                {customer.phone && <a href={`tel:${customer.phone}`} className="flex items-center gap-1.5"><Phone className="h-4 w-4" /> {customer.phone}</a>}
+                {customer.address && <span className="flex items-center gap-1.5"><MapPin className="h-4 w-4" /> {customer.address}</span>}
               </div>
             </div>
           </div>

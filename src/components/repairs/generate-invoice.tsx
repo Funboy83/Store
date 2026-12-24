@@ -14,6 +14,8 @@ import { generateRepairInvoice } from '@/lib/actions/repair-jobs';
 import { printRepairInvoice, InvoicePrintData } from '@/lib/print-templates';
 import { Receipt, CreditCard, DollarSign, Smartphone, Printer } from 'lucide-react';
 import { RepairJob } from '@/lib/types';
+import { canInvoiceJob, repairTotals } from '@/lib/repair-totals';
+import { todayIso } from '@/lib/warranty-utils';
 
 interface GenerateInvoiceDialogProps {
   job: RepairJob;
@@ -29,13 +31,11 @@ export function GenerateInvoiceDialog({ job, onInvoiceGenerated }: GenerateInvoi
   const { toast } = useToast();
 
   // Calculate costs
-  const partsCost = job.usedParts?.reduce((total, part) => total + (part.price * part.quantity), 0) || 0;
-  const servicesCost = job.usedServices?.reduce((total, service) => total + service.total, 0) || 0;
-  const totalAmount = partsCost + servicesCost;
-  const profit = totalAmount - partsCost; // Services are profit (labor cost not deducted here)
+  const { partsPrice: partsCost, laborCost: servicesCost, totalAmount } = repairTotals(job);
+  const profit = totalAmount - (job.usedParts?.reduce((total, part) => total + part.cost * part.quantity, 0) || 0);
 
   // Check if job is ready for invoice
-  const canGenerateInvoice = job.status === 'Ready for Pickup';
+  const canGenerateInvoice = canInvoiceJob(job);
 
   const handleGenerateInvoice = async () => {
     setIsGenerating(true);
@@ -75,13 +75,13 @@ export function GenerateInvoiceDialog({ job, onInvoiceGenerated }: GenerateInvoi
         paymentData.cashAmount = totalAmount;
       }
 
-      const result = await generateRepairInvoice(job.id, paymentData);
+      const result = await generateRepairInvoice(job.id, { ...paymentData, today: todayIso() });
 
       if (result.success) {
         // Print the invoice
         const printData: InvoicePrintData = {
           jobId: job.jobId,
-          invoiceNumber: result.invoiceId || 'N/A',
+          invoiceNumber: result.invoiceNumber || 'N/A',
           customerName: job.customerName,
           customerPhone: job.customerPhone,
           deviceInfo: `${job.deviceMake} ${job.deviceModel}`,
@@ -117,7 +117,7 @@ export function GenerateInvoiceDialog({ job, onInvoiceGenerated }: GenerateInvoi
         
         toast({
           title: 'Invoice Generated!',
-          description: `Invoice created successfully. Job marked as completed.`,
+          description: `Invoice ${result.invoiceNumber} created. Job marked as paid.`,
         });
         setIsOpen(false);
         onInvoiceGenerated?.();
@@ -147,6 +147,7 @@ export function GenerateInvoiceDialog({ job, onInvoiceGenerated }: GenerateInvoi
           variant="default" 
           size="sm"
           disabled={!canGenerateInvoice}
+          title={canGenerateInvoice ? undefined : 'Set the job to Ready for Pickup first'}
           className="bg-green-600 hover:bg-green-700"
         >
           <Receipt className="h-4 w-4 mr-2" />
@@ -287,6 +288,11 @@ export function GenerateInvoiceDialog({ job, onInvoiceGenerated }: GenerateInvoi
                     onChange={(e) => setCashAmount(e.target.value)}
                     placeholder={`Minimum: $${totalAmount.toFixed(2)}`}
                   />
+                  {(parseFloat(cashAmount) || 0) > totalAmount && (
+                    <p className="mt-2 text-sm font-medium">
+                      Change to give back: ${(parseFloat(cashAmount) - totalAmount).toFixed(2)}
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -337,22 +343,5 @@ export function GenerateInvoiceDialog({ job, onInvoiceGenerated }: GenerateInvoi
         </div>
       </DialogContent>
     </Dialog>
-  );
-}
-
-interface InvoiceButtonProps {
-  job: RepairJob;
-  onInvoiceGenerated?: () => void;
-}
-
-export function InvoiceButton({ job, onInvoiceGenerated }: InvoiceButtonProps) {
-  const canGenerateInvoice = job.status === 'Ready for Pickup';
-
-  if (!canGenerateInvoice) {
-    return null;
-  }
-
-  return (
-    <GenerateInvoiceDialog job={job} onInvoiceGenerated={onInvoiceGenerated} />
   );
 }

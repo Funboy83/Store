@@ -317,11 +317,6 @@ export const columns: ColumnDef<GeneralItem>[] = [
               Copy item ID
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem>View details</DropdownMenuItem>
-            <DropdownMenuItem>Edit item</DropdownMenuItem>
-            <DropdownMenuItem>Add stock</DropdownMenuItem>
-            <DropdownMenuItem>View history</DropdownMenuItem>
-            <DropdownMenuSeparator />
             <DeleteButton item={item} />
           </DropdownMenuContent>
         </DropdownMenu>
