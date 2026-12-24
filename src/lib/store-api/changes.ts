@@ -123,7 +123,7 @@ export const changes = {
           };
           const result = await sendInvoice({ invoiceData, items, customer, cashAmount: input.cash, cardAmount: input.card });
           must(result);
-          return { invoice: invoiceNumber, id: 'invoiceId' in result ? result.invoiceId : undefined, total, due };
+          return { invoice: 'invoiceNumber' in result ? result.invoiceNumber : invoiceNumber, id: 'invoiceId' in result ? result.invoiceId : undefined, total, due };
         },
       };
     }),
