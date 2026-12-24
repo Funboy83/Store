@@ -3,7 +3,7 @@ import type { Invoice, Payment } from '@/lib/types';
 const toCents = (amount: number) => Math.round((Number(amount) || 0) * 100);
 
 /** What is still owed on one invoice. */
-function openCents(invoice: Pick<Invoice, 'status' | 'total' | 'amountPaid'>): number {
+export function openCents(invoice: Pick<Invoice, 'status' | 'total' | 'amountPaid'>): number {
   if (!['Unpaid', 'Partial', 'Overdue'].includes(invoice.status)) return 0;
   return Math.max(0, toCents(invoice.total) - toCents(invoice.amountPaid));
 }
