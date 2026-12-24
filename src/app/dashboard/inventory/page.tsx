@@ -3,8 +3,7 @@ import { getInventory } from '@/lib/actions/inventory';
 import { Button } from '@/components/ui/button';
 import { PackagePlus, History, ClipboardList, BookOpen, ScanLine, Smartphone } from 'lucide-react';
 import { PageHeader } from '@/components/layout/page-header';
-import { DataTable } from '@/components/inventory/data-table';
-import { columns } from '@/components/inventory/columns';
+import { PhoneStockView } from '@/components/inventory/phone-stock-view';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,7 +26,7 @@ export default async function InventoryPage() {
           </>
         }
       />
-      <DataTable columns={columns} data={inventory} />
+      <PhoneStockView products={inventory} />
     </div>
   );
 }
