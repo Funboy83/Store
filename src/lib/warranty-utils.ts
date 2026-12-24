@@ -11,8 +11,16 @@ export function addMonths(date: string, months: number): string {
   return target.toISOString().slice(0, 10);
 }
 
+/** Today as yyyy-MM-dd in the clock of whoever runs it. In the browser that is the store's own date. */
 export function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+/** The store's date sent by the browser, or the server's date when it is missing or malformed. */
+export function dateOrToday(date?: string): string {
+  return /^\d{4}-\d{2}-\d{2}$/.test(date || '') ? date! : todayIso();
 }
 
 export type WarrantyState = 'Active' | 'Expiring soon' | 'Expired' | 'Void';

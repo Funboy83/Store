@@ -205,9 +205,6 @@ export const columns: ColumnDef<Product>[] = [
                 Copy product ID
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onSelect={() => toast({ title: "Coming Soon!", description: "Editing products will be available in a future update."})}>
-                Edit Product
-              </DropdownMenuItem>
               <AlertDialogTrigger asChild>
                 <DropdownMenuItem className="text-destructive">
                   Delete Product

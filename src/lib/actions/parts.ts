@@ -84,32 +84,21 @@ export async function consumePartFromOldestBatch(
       }
     }
 
-    // Find the oldest available batch
-    const oldestBatch = findOldestAvailableBatch(part.batches);
-    if (!oldestBatch) {
-      const totalBatchQuantity = part.batches?.reduce((total, batch) => total + batch.quantity, 0) || 0;
-      return { 
-        success: false, 
-        error: `No available batches found. Total batch quantity: ${totalBatchQuantity}, Part stock: ${part.totalQuantityInStock}` 
-      };
-    }
-
-    // Check if the oldest batch has enough quantity
-    if (oldestBatch.quantity < quantityToConsume) {
-      const totalAvailable = part.batches.reduce((total, batch) => total + batch.quantity, 0);
-      return { 
-        success: false, 
-        error: `Insufficient stock in oldest batch. Batch ${oldestBatch.batchId} has ${oldestBatch.quantity} units, but ${quantityToConsume} requested. Total available: ${totalAvailable}. Multi-batch consumption not yet supported.` 
-      };
-    }
-
-    // Deduct from the oldest batch
-    const updatedBatches = part.batches.map(batch => {
-      if (batch.batchId === oldestBatch.batchId) {
-        return { ...batch, quantity: batch.quantity - quantityToConsume };
+    // Take from the oldest batch first, moving on to the next one when it runs out
+    const used: { batchId: string; quantity: number; costPrice: number }[] = [];
+    let remaining = quantityToConsume;
+    let updatedBatches = part.batches;
+    while (remaining > 0) {
+      const batch = findOldestAvailableBatch(updatedBatches);
+      if (!batch) {
+        return { success: false, error: `Insufficient inventory. Required: ${quantityToConsume}, short by ${remaining}` };
       }
-      return batch;
-    });
+      const taken = Math.min(batch.quantity, remaining);
+      used.push({ batchId: batch.batchId, quantity: taken, costPrice: batch.costPrice });
+      updatedBatches = updatedBatches.map(b => (b.batchId === batch.batchId ? { ...b, quantity: b.quantity - taken } : b));
+      remaining -= taken;
+    }
+    const unitCost = used.reduce((sum, u) => sum + u.costPrice * u.quantity, 0) / quantityToConsume;
 
     // Calculate new totals
     const newTotalQuantity = calculateTotalQuantity(updatedBatches);
@@ -126,24 +115,26 @@ export async function consumePartFromOldestBatch(
       updatedAt: serverTimestamp()
     });
 
-    // Create history entry
-    await createPartHistory({
-      partId,
-      type: 'use',
-      quantity: quantityToConsume,
-      batchId: oldestBatch.batchId,
-      costPrice: oldestBatch.costPrice,
-      jobId,
-      notes: notes || `FIFO consumption from batch ${oldestBatch.batchId}`
-    });
+    // One history entry per batch used
+    for (const u of used) {
+      await createPartHistory({
+        partId,
+        type: 'use',
+        quantity: u.quantity,
+        batchId: u.batchId,
+        costPrice: u.costPrice,
+        jobId,
+        notes: notes || `FIFO consumption from batch ${u.batchId}`
+      });
+    }
 
     revalidatePath('/dashboard/parts');
     revalidatePath('/dashboard/inventory');
 
     return {
       success: true,
-      costPrice: oldestBatch.costPrice,
-      batchId: oldestBatch.batchId,
+      costPrice: unitCost,
+      batchId: used[0].batchId,
       remainingQuantity: newTotalQuantity
     };
 

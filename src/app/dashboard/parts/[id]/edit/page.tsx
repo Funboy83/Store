@@ -12,13 +12,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import { getPart, updatePart } from '@/lib/actions/parts';
-import { getSuppliers } from '@/lib/actions/suppliers';
-import { PartCondition, Part, Supplier } from '@/lib/types';
-import { ArrowLeft, Plus } from 'lucide-react';
+import { PartCondition, Part } from '@/lib/types';
+import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
 import { useToast } from '@/hooks/use-toast';
 import { CustomFieldsEditor } from '@/components/inventory/custom-fields-editor';
-import { AddSupplierForm } from '@/components/suppliers/add-supplier-form';
 
 const PART_CONDITIONS: PartCondition[] = [
   'New', 'Refurbished', 'Used - Excellent', 'Used - Good', 'Used - Fair'
@@ -35,19 +33,14 @@ export default function EditPartPage({ params }: EditPartPageProps) {
   const [part, setPart] = useState<Part | null>(null);
   const [initialLoading, setInitialLoading] = useState(true);
   
-  const [suppliers, setSuppliers] = useState<Supplier[]>([]);
-  const [isAddSupplierOpen, setIsAddSupplierOpen] = useState(false);
   
   const [formData, setFormData] = useState({
     name: '',
     partNumber: '',
     brand: '',
     condition: '' as PartCondition | '',
-    quantity: 0,
     minQuantity: 5,
-    cost: 0,
     price: 0,
-    supplier: '',
     location: '',
     notes: '',
     customFields: {} as Record<string, string>
@@ -70,11 +63,8 @@ export default function EditPartPage({ params }: EditPartPageProps) {
         partNumber: partData.partNumber || '',
         brand: partData.brand || '',
         condition: partData.condition,
-        quantity: partData.quantity,
         minQuantity: partData.minQuantity,
-        cost: partData.cost,
         price: partData.price,
-        supplier: partData.supplier || '',
         location: partData.location || '',
         notes: partData.notes || '',
         customFields: partData.customFields || {}
@@ -108,16 +98,14 @@ export default function EditPartPage({ params }: EditPartPageProps) {
     try {
       const result = await updatePart(part.id, {
         name: formData.name,
-        partNumber: formData.partNumber || undefined,
-        brand: formData.brand || undefined,
+        partNumber: formData.partNumber.trim(),
+        brand: formData.brand.trim(),
         condition: formData.condition as PartCondition,
-        quantity: formData.quantity,
         minQuantity: formData.minQuantity,
-        cost: formData.cost,
         price: formData.price,
-        supplier: formData.supplier || undefined,
-        location: formData.location || undefined,
-        notes: formData.notes || undefined
+        location: formData.location.trim(),
+        notes: formData.notes.trim(),
+        customFields: formData.customFields
       });
 
       if (result.success) {
@@ -187,6 +175,10 @@ export default function EditPartPage({ params }: EditPartPageProps) {
           <CardTitle>Part Information</CardTitle>
         </CardHeader>
         <CardContent>
+          <p className="mb-6 text-sm text-muted-foreground">
+            {part.totalQuantityInStock} in stock at ${part.avgCost.toFixed(2)} average cost. To add stock, use{' '}
+            <Link href="/dashboard/restock" className="font-medium text-primary underline">Restock</Link>.
+          </p>
           <form onSubmit={handleSubmit} className="space-y-6">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
@@ -241,17 +233,6 @@ export default function EditPartPage({ params }: EditPartPageProps) {
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="quantity">Quantity in Stock</Label>
-                <Input
-                  id="quantity"
-                  type="number"
-                  min="0"
-                  value={formData.quantity}
-                  onChange={(e) => handleInputChange('quantity', parseInt(e.target.value) || 0)}
-                />
-              </div>
-
-              <div className="space-y-2">
                 <Label htmlFor="minQuantity">Minimum Stock Level</Label>
                 <Input
                   id="minQuantity"
@@ -259,18 +240,6 @@ export default function EditPartPage({ params }: EditPartPageProps) {
                   min="0"
                   value={formData.minQuantity}
                   onChange={(e) => handleInputChange('minQuantity', parseInt(e.target.value) || 0)}
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="cost">Unit Cost ($)</Label>
-                <Input
-                  id="cost"
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={formData.cost}
-                  onChange={(e) => handleInputChange('cost', parseFloat(e.target.value) || 0)}
                 />
               </div>
 
@@ -283,16 +252,6 @@ export default function EditPartPage({ params }: EditPartPageProps) {
                   step="0.01"
                   value={formData.price}
                   onChange={(e) => handleInputChange('price', parseFloat(e.target.value) || 0)}
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="supplier">Supplier</Label>
-                <Input
-                  id="supplier"
-                  value={formData.supplier}
-                  onChange={(e) => handleInputChange('supplier', e.target.value)}
-                  placeholder="Supplier name or company"
                 />
               </div>
 

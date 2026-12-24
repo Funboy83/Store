@@ -1,7 +1,7 @@
 "use client"
 
 import * as React from "react"
-import { Check, ChevronsUpDown } from "lucide-react"
+import { Check, ChevronsUpDown, Plus } from "lucide-react"
 
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
@@ -32,6 +32,9 @@ type ComboboxProps = {
   searchPlaceholder?: string
   emptyPlaceholder?: string
   disabled?: boolean
+  /** Adds a last row that is always shown, whatever is typed. Gets the typed text. */
+  addNewLabel?: string
+  onAddNew?: (typed: string) => void
 }
 
 export function Combobox({
@@ -41,12 +44,20 @@ export function Combobox({
   placeholder = "Select option...",
   searchPlaceholder = "Search option...",
   emptyPlaceholder = "No option found.",
-  disabled = false
+  disabled = false,
+  addNewLabel,
+  onAddNew,
 }: ComboboxProps) {
   const [open, setOpen] = React.useState(false)
+  const [typed, setTyped] = React.useState("")
+
+  const handleOpenChange = (next: boolean) => {
+    setOpen(next)
+    if (!next) setTyped("")
+  }
 
   return (
-    <Popover open={open} onOpenChange={setOpen}>
+    <Popover open={open} onOpenChange={handleOpenChange}>
       <PopoverTrigger asChild>
         <Button
           variant="outline"
@@ -63,7 +74,7 @@ export function Combobox({
       </PopoverTrigger>
       <PopoverContent className="w-[--radix-popover-trigger-width] p-0">
         <Command>
-          <CommandInput placeholder={searchPlaceholder} />
+          <CommandInput placeholder={searchPlaceholder} value={typed} onValueChange={setTyped} />
           <CommandList>
             <CommandEmpty>{emptyPlaceholder}</CommandEmpty>
             <CommandGroup>
@@ -73,7 +84,7 @@ export function Combobox({
                   value={option.value}
                   onSelect={(currentValue) => {
                     onChange(currentValue === value ? "" : currentValue)
-                    setOpen(false)
+                    handleOpenChange(false)
                   }}
                 >
                   <Check
@@ -86,6 +97,21 @@ export function Combobox({
                 </CommandItem>
               ))}
             </CommandGroup>
+            {onAddNew && (
+              <CommandGroup forceMount>
+                <CommandItem
+                  forceMount
+                  value="__add_new__"
+                  onSelect={() => {
+                    handleOpenChange(false)
+                    onAddNew(typed.trim())
+                  }}
+                >
+                  <Plus className="mr-2 h-4 w-4" />
+                  {typed.trim() ? `Add "${typed.trim()}"` : addNewLabel}
+                </CommandItem>
+              </CommandGroup>
+            )}
           </CommandList>
         </Command>
       </PopoverContent>

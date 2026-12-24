@@ -67,7 +67,7 @@ export default async function CreditNotesPage() {
                       </div>
                       <div className="text-xs text-muted-foreground">
                         {creditNote.items.length} item{creditNote.items.length !== 1 ? 's' : ''} returned
-                        {creditNote.remainingCredit > 0 && (
+                        {creditNote.status === 'available' && creditNote.remainingCredit > 0 && (
                           <>
                             <span className="mx-2">•</span>
                             <span className="text-amber-600">

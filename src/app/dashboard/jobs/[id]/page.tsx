@@ -20,7 +20,7 @@ export default async function JobDetailPage({ params }: JobDetailPageProps) {
   }
 
   return (
-    <div className="p-6">
+    <div className="sm:p-6">
       <div className="mb-6">
         <Button variant="ghost" asChild>
           <Link href="/dashboard/jobs">

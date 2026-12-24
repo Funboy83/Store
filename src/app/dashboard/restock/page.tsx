@@ -9,11 +9,27 @@ import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { AddPartModal } from '@/components/parts/add-part-modal';
 import { useToast } from '@/hooks/use-toast';
-import { Plus, Package, DollarSign, Calendar, FileText, Search, Trash2, Loader2, Info, ShoppingCart } from 'lucide-react';
-import { Part, Supplier, PurchaseOrderItem } from '@/lib/types';
+import { Plus, Package, PackageCheck, DollarSign, FileText, Search, Trash2, Loader2, Info, ShoppingCart } from 'lucide-react';
+import { Part, Supplier, PurchaseOrder, PurchaseOrderItem } from '@/lib/types';
 import { getParts } from '@/lib/actions/parts';
 import { getSuppliers } from '@/lib/actions/suppliers';
-import { createPurchaseOrder as createPO } from '@/lib/actions/purchase-orders';
+import {
+  createPurchaseOrder as createPO,
+  commitPurchaseOrderToInventory,
+  deletePurchaseOrder,
+  getPurchaseOrders,
+} from '@/lib/actions/purchase-orders';
+import { todayIso } from '@/lib/warranty-utils';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 
 // Local type for restock items (different from PurchaseOrderItem)
 type RestockItem = {
@@ -38,6 +54,11 @@ export default function RestockPage() {
   const [loading, setLoading] = useState<boolean>(true);
   const [creating, setCreating] = useState<boolean>(false);
   
+  // Orders saved earlier whose parts are not in stock yet
+  const [waitingOrders, setWaitingOrders] = useState<PurchaseOrder[]>([]);
+  const [busyOrder, setBusyOrder] = useState<string | null>(null);
+  const [deletingOrder, setDeletingOrder] = useState<PurchaseOrder | null>(null);
+
   // Add Part Modal State
   const [showNewPartModal, setShowNewPartModal] = useState<boolean>(false);
 
@@ -63,14 +84,15 @@ export default function RestockPage() {
     try {
       setLoading(true);
       
-      // Load actual parts and suppliers from the database
-      const [partsData, suppliersData] = await Promise.all([
+      const [partsData, suppliersData, orders] = await Promise.all([
         getParts(),
-        getSuppliers()
+        getSuppliers(),
+        getPurchaseOrders()
       ]);
 
       setParts(partsData);
       setSuppliers(suppliersData);
+      setWaitingOrders(orders.filter(o => o.status === 'draft'));
     } catch (error) {
       console.error('Error loading data:', error);
       toast({
@@ -107,7 +129,7 @@ export default function RestockPage() {
 
     toast({
       title: 'Item Added',
-      description: `${part.name} added to purchase order.`
+      description: `${part.name} added to the list.`
     });
   };
 
@@ -140,11 +162,12 @@ export default function RestockPage() {
     return items.reduce((total, item) => total + item.totalCost, 0);
   };
 
-  const createPurchaseOrder = async () => {
+  // receive: the parts are here, so put them in stock now. Otherwise keep the order until they arrive.
+  const createPurchaseOrder = async (receive: boolean) => {
     if (!selectedSupplier || items.length === 0) {
       toast({
         title: 'Error',
-        description: 'Please select a supplier and add items to the purchase order.',
+        description: 'Please select a supplier and add at least one part.',
         variant: 'destructive'
       });
       return;
@@ -168,22 +191,26 @@ export default function RestockPage() {
       const result = await createPO({
         supplierId: selectedSupplier,
         supplierName: supplier?.name || '',
-        purchaseDate: new Date().toISOString(),
+        purchaseDate: todayIso(),
         referenceNumber: referenceNumber || undefined,
         items: purchaseOrderItems,
-        notes: `Restock order created from dashboard`
       });
 
-      if (result.success) {
-        toast({
-          title: 'Success',
-          description: `Purchase order created with ${items.length} items for $${getTotalCost().toFixed(2)}.`
-        });
+      if (result.success && result.orderId) {
+        const summary = `${items.reduce((sum, i) => sum + i.quantity, 0)} parts for $${getTotalCost().toFixed(2)}`;
+        const received = receive ? await commitPurchaseOrderToInventory(result.orderId) : null;
+        if (received && !received.success) {
+          // The order itself is saved, so it can be received again from the waiting list
+          toast({ title: 'Order saved, but not added to stock', description: received.error, variant: 'destructive' });
+        } else {
+          toast({ title: receive ? 'Added to stock' : 'Order saved', description: summary });
+        }
 
         // Reset form
         setItems([]);
         setReferenceNumber('');
         setSelectedSupplier('');
+        await loadData();
       } else {
         throw new Error(result.error);
       }
@@ -199,6 +226,37 @@ export default function RestockPage() {
     }
   };
 
+  const receiveOrder = async (order: PurchaseOrder) => {
+    setBusyOrder(order.id);
+    try {
+      const result = await commitPurchaseOrderToInventory(order.id);
+      if (result.success) {
+        toast({ title: 'Added to stock', description: result.message });
+      } else {
+        toast({ title: 'Not added to stock', description: result.error, variant: 'destructive' });
+      }
+      await loadData();
+    } finally {
+      setBusyOrder(null);
+    }
+  };
+
+  const removeOrder = async (order: PurchaseOrder) => {
+    setBusyOrder(order.id);
+    try {
+      const result = await deletePurchaseOrder(order.id);
+      toast(
+        result.success
+          ? { title: 'Order deleted', description: 'Stock was not changed.' }
+          : { title: 'Error', description: result.error, variant: 'destructive' }
+      );
+      await loadData();
+    } finally {
+      setBusyOrder(null);
+      setDeletingOrder(null);
+    }
+  };
+
   const handlePartCreated = (part: Part) => {
     // Reload parts to include the new part
     loadData();
@@ -210,27 +268,66 @@ export default function RestockPage() {
   return (
     <div className="flex flex-col gap-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Restock Inventory</h1>
           <p className="text-muted-foreground">
-            Create purchase orders and manage inventory restocking
+            Pick the parts and supplier, then add them to stock. If they are still on the way, save an order.
           </p>
         </div>
-        <Button onClick={createPurchaseOrder} disabled={items.length === 0 || creating}>
-          {creating ? (
-            <>
-              <Loader2 className="h-4 w-4 mr-2 animate-spin" />
-              Creating...
-            </>
-          ) : (
-            <>
-              <Plus className="h-4 w-4 mr-2" />
-              Create Purchase Order
-            </>
-          )}
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="outline" onClick={() => createPurchaseOrder(false)} disabled={items.length === 0 || creating}>
+            Save as order
+          </Button>
+          <Button onClick={() => createPurchaseOrder(true)} disabled={items.length === 0 || creating}>
+            {creating ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <PackageCheck className="h-4 w-4 mr-2" />}
+            Add to stock now
+          </Button>
+        </div>
       </div>
+
+      {waitingOrders.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <FileText className="h-5 w-5" />
+              Orders waiting ({waitingOrders.length})
+            </CardTitle>
+            <CardDescription>These parts are not in stock yet. Receive an order when it arrives.</CardDescription>
+          </CardHeader>
+          <CardContent className="divide-y">
+            {waitingOrders.map(order => (
+              <div key={order.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                <div>
+                  <div className="font-medium">
+                    {order.supplierName || 'No supplier'}
+                    {order.referenceNumber && <span className="text-muted-foreground"> · {order.referenceNumber}</span>}
+                  </div>
+                  <div className="text-sm text-muted-foreground">
+                    {order.purchaseDate.slice(0, 10)} · {order.items.map(i => `${i.quantityReceived} × ${i.partName}`).join(', ')} · $
+                    {order.totalCost.toFixed(2)}
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <Button size="sm" onClick={() => receiveOrder(order)} disabled={busyOrder !== null}>
+                    {busyOrder === order.id && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+                    Receive
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    aria-label={`Delete order from ${order.supplierName}`}
+                    onClick={() => setDeletingOrder(order)}
+                    disabled={busyOrder !== null}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Left Column - Available Parts */}
@@ -283,8 +380,8 @@ export default function RestockPage() {
                   filteredParts.map(part => (
                   <div key={part.id} className="border rounded-lg p-4 hover:bg-muted/50 transition-colors">
                     <div className="flex items-start justify-between">
-                      <div className="flex-1 space-y-2">
-                        <div className="flex items-center gap-2">
+                      <div className="min-w-0 flex-1 space-y-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <div className="font-medium text-lg">{part.name}</div>
                           {part.totalQuantityInStock <= part.minQuantity && (
                             <Badge variant="destructive" className="text-xs">
@@ -325,7 +422,7 @@ export default function RestockPage() {
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-4 text-sm">
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm">
                           <div className="flex items-center gap-1">
                             <Package className="h-4 w-4 text-muted-foreground" />
                             <span className={`font-medium ${part.totalQuantityInStock <= part.minQuantity ? 'text-red-600' : ''}`}>
@@ -360,7 +457,7 @@ export default function RestockPage() {
                       <Button
                         size="sm"
                         onClick={() => addItemToPurchaseOrder(part)}
-                        className="ml-4"
+                        className="ml-4 shrink-0"
                       >
                         <Plus className="h-4 w-4 mr-1" />
                         Add
@@ -380,10 +477,10 @@ export default function RestockPage() {
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
                 <FileText className="h-5 w-5" />
-                Purchase Order
+                Restock list
               </CardTitle>
               <CardDescription>
-                Configure your purchase order details
+                Who it is from, how many, and what each one cost
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
@@ -408,7 +505,7 @@ export default function RestockPage() {
               <div className="space-y-2">
                 <Label>Reference Number (Optional)</Label>
                 <Input
-                  placeholder="PO-2024-001"
+                  placeholder="Supplier's invoice number"
                   value={referenceNumber}
                   onChange={(e) => setReferenceNumber(e.target.value)}
                 />
@@ -420,12 +517,12 @@ export default function RestockPage() {
                 <div className="border rounded-lg">
                   {items.length === 0 ? (
                     <div className="p-4 text-center text-muted-foreground">
-                      No items added to purchase order
+                      Nothing added yet
                     </div>
                   ) : (
                     <div className="divide-y">
                       {items.map(item => (
-                        <div key={item.partId} className="p-3 flex items-center justify-between">
+                        <div key={item.partId} className="p-3 flex flex-wrap items-center justify-between gap-2">
                           <div className="flex-1">
                             <div className="font-medium">{item.partName}</div>
                             <div className="text-sm text-muted-foreground">
@@ -485,28 +582,20 @@ export default function RestockPage() {
         </div>
       </div>
 
-      {/* Quick Actions */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <FileText className="h-5 w-5" />
-            Next Steps
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
-          <p className="text-muted-foreground mb-4">
-            After creating your purchase order, you can manage it through the purchase orders section and commit it to inventory when items are received.
-          </p>
-          <div className="flex gap-2">
-            <Button variant="outline" onClick={() => window.location.href = '/dashboard/suppliers'}>
-              Manage Suppliers
-            </Button>
-            <Button variant="outline" onClick={() => window.location.href = '/dashboard/parts'}>
-              View All Parts
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
+      <AlertDialog open={deletingOrder !== null} onOpenChange={open => !open && setDeletingOrder(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete this order?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The order from {deletingOrder?.supplierName || 'this supplier'} will be removed. Stock does not change.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Keep it</AlertDialogCancel>
+            <AlertDialogAction onClick={() => deletingOrder && removeOrder(deletingOrder)}>Delete order</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Add Part Modal */}
       <AddPartModal

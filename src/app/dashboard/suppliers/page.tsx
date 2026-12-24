@@ -15,7 +15,7 @@ export default async function SuppliersPage() {
 
   return (
     <div className="flex flex-col gap-6">
-        <PageHeader icon={Truck} title="Suppliers" description="Who you buy phones and parts from." />
+        <PageHeader icon={Truck} title="Suppliers" description="Who you buy phones and parts from. Tap a supplier to edit." />
         <SupplierStats
           totalSuppliers={totalSuppliers}
           activeSuppliers={activeSuppliers}

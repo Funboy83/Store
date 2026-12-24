@@ -14,8 +14,9 @@ import {
   getDoc
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
-import { PurchaseOrder, PurchaseOrderItem, Part } from '@/lib/types';
+import { PurchaseOrder } from '@/lib/types';
 import { revalidatePath } from 'next/cache';
+import { getPart } from '@/lib/actions/parts';
 import { createBatch, calculateTotalQuantity, calculateAverageCost } from '@/lib/batch-utils';
 
 const DATA_PATH = 'app-data/cellsmart-data';
@@ -90,7 +91,6 @@ export async function commitPurchaseOrderToInventory(
     }
 
     // Process each item in the purchase order
-    const partsRef = collection(dataDocRef, PARTS_COLLECTION);
     let processedItems = 0;
     const errors: string[] = [];
 
@@ -98,14 +98,13 @@ export async function commitPurchaseOrderToInventory(
       try {
         // Get the part document
         const partRef = doc(dataDocRef, PARTS_COLLECTION, item.partId);
-        const partDoc = await getDoc(partRef);
+        // getPart also understands parts saved before stock was kept in batches
+        const { part } = await getPart(item.partId);
 
-        if (!partDoc.exists()) {
+        if (!part) {
           errors.push(`Part ${item.partName} not found`);
           continue;
         }
-
-        const part = { id: partDoc.id, ...partDoc.data() } as Part;
 
         // Create a new batch for this received stock
         const newBatch = createBatch(
@@ -139,6 +138,10 @@ export async function commitPurchaseOrderToInventory(
         console.error(`Error processing item ${item.partName}:`, error);
         errors.push(`Failed to process ${item.partName}: ${error}`);
       }
+    }
+
+    if (processedItems === 0) {
+      return { success: false, error: `Nothing was added to stock. ${errors.join(', ')}` };
     }
 
     // Update purchase order status to committed

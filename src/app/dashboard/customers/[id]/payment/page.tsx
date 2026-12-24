@@ -8,8 +8,9 @@ import Link from 'next/link';
 import type { Invoice } from '@/lib/types';
 import { PaymentForm } from '@/components/customers/payment-form';
 
-export default async function CustomerPaymentPage({ params }: { params: { id: string } }) {
-  const data = await getCustomerDetails(params.id);
+export default async function CustomerPaymentPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  const data = await getCustomerDetails(id);
 
   if (!data) {
     notFound();
@@ -25,7 +26,7 @@ export default async function CustomerPaymentPage({ params }: { params: { id: st
   return (
     <div className="flex flex-col gap-6">
       <div className="flex items-center gap-4">
-        <Link href={`/dashboard/customers/${params.id}`} passHref>
+        <Link href={`/dashboard/customers/${id}`} passHref>
           <Button variant="outline" size="icon">
             <ArrowLeft className="h-4 w-4" />
             <span className="sr-only">Back to Customer</span>

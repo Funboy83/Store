@@ -4,7 +4,10 @@ import { db, isConfigured } from '@/lib/firebase';
 import { collection, addDoc, serverTimestamp, doc, getDocs, query, orderBy, updateDoc, getDoc, where } from 'firebase/firestore';
 import { RepairJob, JobStatus, DeviceCondition, UsedPart } from '@/lib/types';
 import { revalidatePath } from 'next/cache';
-import { getLatestInvoiceNumber } from '@/lib/actions/invoice';
+import { digitsOnly } from '@/lib/search-utils';
+import { canInvoiceJob, repairTotals } from '@/lib/repair-totals';
+import { dateOrToday } from '@/lib/warranty-utils';
+import { WALK_IN_CUSTOMER_ID } from '@/lib/walk-in';
 
 const DATA_PATH = 'app-data/cellsmart-data';
 const REPAIR_JOBS_COLLECTION = 'repair-jobs';
@@ -73,9 +76,9 @@ export async function getNextJobPaymentNumber(): Promise<string> {
     let maxNumber = 99; // Start below 100
     snapshot.docs.forEach(docSnapshot => {
       const paymentData = docSnapshot.data();
-      if (paymentData.paymentId && paymentData.paymentId.startsWith('Job-')) {
+      if (paymentData.jobPaymentId && paymentData.jobPaymentId.startsWith('Job-')) {
         // Extract number from Job-XXX format
-        const numberPart = paymentData.paymentId.replace('Job-', '');
+        const numberPart = paymentData.jobPaymentId.replace('Job-', '');
         const currentNumber = parseInt(numberPart, 10);
         if (!isNaN(currentNumber) && currentNumber > maxNumber) {
           maxNumber = currentNumber;
@@ -134,15 +137,22 @@ export async function createRepairJob(data: CreateRepairJobData): Promise<{ succ
     const jobNumber = await getNextJobNumber();
     const jobId = `${jobNumber}`;
 
-    // Look for existing customer by phone number
+    // Link to the customer with this phone number, or add them so the job shows under their name
     let customerId = '';
     try {
-      const { getCustomers } = await import('./customers');
+      const { getCustomers, quickAddCustomer } = await import('./customers');
+      const phone = digitsOnly(data.customerPhone);
       const customers = await getCustomers();
-      const existingCustomer = customers.find(c => c.phone === data.customerPhone);
+      const existingCustomer = phone ? customers.find(c => digitsOnly(c.phone) === phone) : undefined;
       if (existingCustomer) {
         customerId = existingCustomer.id;
-        console.log(`🔗 Linked repair job to existing customer: ${existingCustomer.name} (${existingCustomer.id})`);
+      } else {
+        const added = await quickAddCustomer({
+          name: data.customerName,
+          phone: data.customerPhone,
+          email: data.customerEmail,
+        });
+        if (added.success) customerId = added.customer.id;
       }
     } catch (error) {
       console.warn('Error looking up customer by phone:', error);
@@ -160,7 +170,7 @@ export async function createRepairJob(data: CreateRepairJobData): Promise<{ succ
       serialNumber: data.serialNumber || '',
       problemDescription: data.problemDescription,
       deviceConditions: data.deviceConditions,
-      status: 'Pending' as JobStatus,
+      status: 'Pending',
       priority: data.priority,
       estimatedCost: data.estimatedCost,
       actualCost: 0,
@@ -231,6 +241,7 @@ export async function getRepairJobs(): Promise<RepairJob[]> {
         createdAt: data.createdAt?.toDate?.()?.toISOString() || cleanData.createdAt || new Date().toISOString(),
         updatedAt: data.updatedAt?.toDate?.()?.toISOString() || cleanData.updatedAt || new Date().toISOString(),
         completedAt: data.completedAt?.toDate?.()?.toISOString() || cleanData.completedAt || '',
+        paidAt: data.paidAt?.toDate?.()?.toISOString() || cleanData.paidAt || '',
         dateReceived: data.dateReceived?.toDate?.()?.toISOString() || cleanData.dateReceived || new Date().toISOString(),
       };
       
@@ -283,6 +294,7 @@ export async function getJobsByCustomerId(customerId: string): Promise<RepairJob
         createdAt: data.createdAt?.toDate?.()?.toISOString() || cleanData.createdAt || new Date().toISOString(),
         updatedAt: data.updatedAt?.toDate?.()?.toISOString() || cleanData.updatedAt || new Date().toISOString(),
         completedAt: data.completedAt?.toDate?.()?.toISOString() || cleanData.completedAt || '',
+        paidAt: data.paidAt?.toDate?.()?.toISOString() || cleanData.paidAt || '',
         dateReceived: data.dateReceived?.toDate?.()?.toISOString() || cleanData.dateReceived || new Date().toISOString(),
       };
       
@@ -325,8 +337,6 @@ export async function updateRepairJobStatus(jobId: string, status: JobStatus): P
       return { success: false, error: 'Cannot modify status of a paid job.' };
     }
     
-    const previousStatus = currentJob.status;
-
     const updateData: any = {
       status,
       updatedAt: serverTimestamp(),
@@ -345,60 +355,7 @@ export async function updateRepairJobStatus(jobId: string, status: JobStatus): P
 
     await updateDoc(jobRef, updateData);
 
-    // AUTOMATIC INVENTORY DEDUCTION
-    // Trigger inventory deduction when job status changes to 'Completed' or 'Paid'
-    const shouldDeductInventory = (status === 'Completed' || status === 'Paid') && 
-                                 previousStatus !== 'Completed' && 
-                                 previousStatus !== 'Paid';
-
-    if (shouldDeductInventory && currentJob.usedParts && currentJob.usedParts.length > 0) {
-      console.log(`🔄 FIFO Inventory Deduction for job ${currentJob.jobId} - ${currentJob.usedParts.length} parts used`);
-      
-      // Import FIFO consumption function
-      const { consumePartFromOldestBatch } = await import('./parts');
-      
-      const inventoryErrors: string[] = [];
-      const actualCosts: Array<{ partId: string; actualCost: number; batchId: string }> = [];
-      
-      for (const usedPart of currentJob.usedParts) {
-        try {
-          console.log(`📦 Processing ${usedPart.quantity} x ${usedPart.partName} (ID: ${usedPart.partId})`);
-          
-          // Use FIFO consumption to deduct from oldest batch first
-          const consumeResult = await consumePartFromOldestBatch(
-            usedPart.partId,
-            usedPart.quantity,
-            currentJob.id,
-            `Used in repair job ${currentJob.jobId} (${currentJob.customerName})`
-          );
-
-          if (!consumeResult.success) {
-            inventoryErrors.push(`Failed to deduct inventory for ${usedPart.partName}: ${consumeResult.error}`);
-          } else {
-            // Track the actual cost from the specific batch used
-            if (consumeResult.costPrice && consumeResult.batchId) {
-              actualCosts.push({
-                partId: usedPart.partId,
-                actualCost: consumeResult.costPrice,
-                batchId: consumeResult.batchId
-              });
-            }
-            
-            console.log(`✅ FIFO Deducted ${usedPart.quantity} x ${usedPart.partName} from batch ${consumeResult.batchId} at cost $${consumeResult.costPrice}`);
-            console.log(`📊 Remaining inventory: ${consumeResult.remainingQuantity} units`);
-          }
-        } catch (error) {
-          console.error(`Error deducting inventory for part ${usedPart.partName}:`, error);
-          inventoryErrors.push(`Error processing ${usedPart.partName}: ${error}`);
-        }
-      }
-
-      // Log any inventory errors but don't fail the status update
-      if (inventoryErrors.length > 0) {
-        console.error('Inventory deduction errors:', inventoryErrors);
-        // You could optionally return a warning here, but we'll let the status update succeed
-      }
-    }
+    // Parts are taken out of stock when they are added to the job, not here
 
     // Revalidate pages
     revalidatePath('/dashboard/repairs');
@@ -444,56 +401,19 @@ export async function updateRepairJob(
       updatedAt: serverTimestamp(),
     };
 
+    // A job becomes paid only by making its invoice, so the money is always recorded
+    if (updates.status === 'Paid') {
+      return { success: false, error: 'Use Generate Invoice to take the payment.' };
+    }
+
     // Set completion date if status is being changed to completed
     if (updates.status === 'Completed' && previousStatus !== 'Completed') {
       updateData.completedAt = serverTimestamp();
     }
 
-    // Set paid date if status is being changed to paid
-    if (updates.status === 'Paid' && previousStatus !== 'Paid') {
-      updateData.paidAt = serverTimestamp();
-      updateData.isPaid = true;
-    }
-
     await updateDoc(jobRef, updateData);
 
-    // Handle inventory deduction if status changed to Completed or Paid
-    if (updates.status && (updates.status === 'Completed' || updates.status === 'Paid') && 
-        previousStatus !== 'Completed' && previousStatus !== 'Paid') {
-      
-      if (currentJob.usedParts && currentJob.usedParts.length > 0) {
-        console.log(`🔄 FIFO Inventory Deduction for job ${currentJob.jobId} - ${currentJob.usedParts.length} parts used`);
-        
-        const { consumePartFromOldestBatch } = await import('./parts');
-        const inventoryErrors: string[] = [];
-        
-        for (const usedPart of currentJob.usedParts) {
-          try {
-            console.log(`📦 Processing ${usedPart.quantity} x ${usedPart.partName} (ID: ${usedPart.partId})`);
-            
-            const consumeResult = await consumePartFromOldestBatch(
-              usedPart.partId,
-              usedPart.quantity,
-              currentJob.id,
-              `Used in repair job ${currentJob.jobId} (${currentJob.customerName})`
-            );
-
-            if (!consumeResult.success) {
-              inventoryErrors.push(`Failed to deduct inventory for ${usedPart.partName}: ${consumeResult.error}`);
-            } else {
-              console.log(`✅ FIFO Deducted ${usedPart.quantity} x ${usedPart.partName} from batch ${consumeResult.batchId} at cost $${consumeResult.costPrice}`);
-            }
-          } catch (error) {
-            console.error(`Error deducting inventory for part ${usedPart.partName}:`, error);
-            inventoryErrors.push(`Error processing ${usedPart.partName}: ${error}`);
-          }
-        }
-
-        if (inventoryErrors.length > 0) {
-          console.error('Inventory deduction errors:', inventoryErrors);
-        }
-      }
-    }
+    // Parts are taken out of stock when they are added to the job, not here
 
     revalidatePath('/dashboard/repairs');
     revalidatePath('/dashboard/jobs');
@@ -531,29 +451,6 @@ export async function addPartToJob(
     }
     const part = partResult.part;
 
-    // Check if part is already added to this job
-    const existingPartIndex = job.usedParts?.findIndex((up: UsedPart) => up.partId === partId) ?? -1;
-    
-    let updatedUsedParts: UsedPart[];
-    
-    if (existingPartIndex >= 0) {
-      // Update existing part quantity
-      updatedUsedParts = [...(job.usedParts || [])];
-      updatedUsedParts[existingPartIndex].quantity += quantity;
-      updatedUsedParts[existingPartIndex].total = updatedUsedParts[existingPartIndex].quantity * updatedUsedParts[existingPartIndex].price;
-    } else {
-      // Add new part
-      const newUsedPart: UsedPart = {
-        partId: part.id,
-        partName: part.name,
-        quantity: quantity,
-        cost: part.avgCost, // Use average cost for estimation
-        price: part.price,
-        total: quantity * part.price,
-      };
-      updatedUsedParts = [...(job.usedParts || []), newUsedPart];
-    }
-
     // Deduct inventory using FIFO method
     console.log(`🔄 FIFO Inventory Deduction - Adding ${quantity} x ${part.name} to Job ${job.jobId}`);
     
@@ -575,6 +472,36 @@ export async function addPartToJob(
 
     console.log(`✅ Successfully deducted ${quantity} x ${part.name} from batch ${consumeResult.batchId}`);
     console.log(`📊 Remaining inventory: ${consumeResult.remainingQuantity} units`);
+
+    // Check if part is already added to this job
+    const existingPartIndex = job.usedParts?.findIndex((up: UsedPart) => up.partId === partId) ?? -1;
+    
+    let updatedUsedParts: UsedPart[];
+    
+    if (existingPartIndex >= 0) {
+      // Update existing part quantity
+      const existing = job.usedParts[existingPartIndex];
+      const newQuantity = existing.quantity + quantity;
+      const addedCost = (consumeResult.costPrice ?? part.avgCost) * quantity;
+      updatedUsedParts = [...job.usedParts];
+      updatedUsedParts[existingPartIndex] = {
+        ...existing,
+        quantity: newQuantity,
+        cost: (existing.cost * existing.quantity + addedCost) / newQuantity,
+        total: newQuantity * existing.price,
+      };
+    } else {
+      // Add new part
+      const newUsedPart: UsedPart = {
+        partId: part.id,
+        partName: part.name,
+        quantity: quantity,
+        cost: consumeResult.costPrice ?? part.avgCost,
+        price: part.price,
+        total: quantity * part.price,
+      };
+      updatedUsedParts = [...(job.usedParts || []), newUsedPart];
+    }
 
     // Update the job with the new parts list
     const dataDocRef = doc(db, DATA_PATH);
@@ -697,17 +624,18 @@ export async function getRepairJobStats() {
     const thisMonth = new Date(now.getFullYear(), now.getMonth(), 1);
 
     const paidJobs = jobs.filter(job => job.isPaid && job.completedAt);
+    const chargedFor = (job: RepairJob) => job.totalAmount ?? repairTotals(job).totalAmount;
     
     const revenue = {
       today: paidJobs
         .filter(job => job.completedAt && new Date(job.completedAt) >= today)
-        .reduce((sum, job) => sum + (job.estimatedCost || 0), 0),
+        .reduce((sum, job) => sum + chargedFor(job), 0),
       thisWeek: paidJobs
         .filter(job => job.completedAt && new Date(job.completedAt) >= thisWeek)
-        .reduce((sum, job) => sum + (job.estimatedCost || 0), 0),
+        .reduce((sum, job) => sum + chargedFor(job), 0),
       thisMonth: paidJobs
         .filter(job => job.completedAt && new Date(job.completedAt) >= thisMonth)
-        .reduce((sum, job) => sum + (job.estimatedCost || 0), 0),
+        .reduce((sum, job) => sum + chargedFor(job), 0),
     };
 
     return {
@@ -773,8 +701,10 @@ export async function generateRepairInvoice(
     paymentMethod: 'cash' | 'credit_card' | 'zelle' | 'venmo';
     cashAmount?: number;
     cardAmount?: number;
+    /** Today in the store, from the browser */
+    today?: string;
   }
-): Promise<{ success: boolean; invoiceId?: string; error?: string }> {
+): Promise<{ success: boolean; invoiceId?: string; invoiceNumber?: string; error?: string }> {
   if (!isConfigured) {
     return { success: false, error: 'Firebase is not configured.' };
   }
@@ -791,27 +721,25 @@ export async function generateRepairInvoice(
     
     const job = { id: jobDoc.id, ...jobDoc.data() } as RepairJob;
     
-    // Check if job status is "Ready for Pickup"
-    if (job.status !== 'Ready for Pickup') {
-      return { success: false, error: 'Invoice can only be generated for jobs with status "Ready for Pickup".' };
+    // The repair must be finished and not paid yet
+    if (job.isPaid || !canInvoiceJob(job)) {
+      return { success: false, error: 'Set the job to "Ready for Pickup" or "Completed" before making its invoice.' };
     }
     
-    // Calculate costs - Use selling price, not cost
-    const partsPrice = job.usedParts?.reduce((total, part) => total + (part.price * part.quantity), 0) || 0;
-    const partsCost = job.usedParts?.reduce((total, part) => total + (part.cost * part.quantity), 0) || 0; // Keep for profit calculation
-    const servicesCost = job.usedServices?.reduce((total, service) => total + service.total, 0) || 0;
-    const laborCost = servicesCost || job.laborCost || 0; // Use services first, fallback to old laborCost
-    const totalAmount = partsPrice + laborCost;
+    // What the customer pays: selling price of parts plus services, or the estimate when neither was entered
+    const { partsPrice, laborCost, totalAmount } = repairTotals(job);
+    const partsCost = job.usedParts?.reduce((total, part) => total + (part.cost * part.quantity), 0) || 0;
+    const today = dateOrToday(paymentData.today);
     const totalPayment = (paymentData.cashAmount || 0) + (paymentData.cardAmount || 0);
     
     // Validate payment amount
-    if (totalPayment < totalAmount) {
+    if (totalAmount - totalPayment >= 0.005) {
       return { success: false, error: `Insufficient payment. Total due: $${totalAmount.toFixed(2)}, Received: $${totalPayment.toFixed(2)}` };
     }
     
     // Create invoice data for finance system
     const invoiceData = {
-      customerId: job.customerId || 'walk-in',
+      customerId: job.customerId || WALK_IN_CUSTOMER_ID,
       customerName: job.customerName,
       customerPhone: job.customerPhone,
       jobId: job.jobId,
@@ -825,7 +753,7 @@ export async function generateRepairInvoice(
       paymentMethod: paymentData.paymentMethod,
       cashAmount: paymentData.cashAmount || 0,
       cardAmount: paymentData.cardAmount || 0,
-      profit: totalAmount - partsCost - laborCost, // Profit = selling price - wholesale cost - labor
+      profit: totalAmount - partsCost, // what was charged minus what the parts cost
       type: 'repair_service',
       createdAt: new Date().toISOString(),
     };
@@ -838,8 +766,8 @@ export async function generateRepairInvoice(
     const invoiceDoc = await addDoc(invoicesRef, {
       ...invoiceData,
       invoiceNumber: repairInvoiceNumber,
-      issueDate: new Date().toISOString().split('T')[0],
-      dueDate: new Date().toISOString().split('T')[0], // Same day for repair jobs
+      issueDate: today,
+      dueDate: today, // Same day for repair jobs
       createdAt: serverTimestamp(),
       status: 'Paid',
       amountPaid: totalAmount,
@@ -884,18 +812,14 @@ export async function generateRepairInvoice(
     
     // Build tender details based on payment method
     const tenderDetails: { method: 'Cash' | 'Check' | 'Card/Zelle/Wire' | 'StoreCredit'; amount: number }[] = [];
-    if (paymentData.paymentMethod === 'cash' && (paymentData.cashAmount || 0) > 0) {
-      tenderDetails.push({ method: 'Cash', amount: paymentData.cashAmount || 0 });
-    }
-    if (paymentData.paymentMethod === 'credit_card' && (paymentData.cardAmount || 0) > 0) {
-      tenderDetails.push({ method: 'Card/Zelle/Wire', amount: paymentData.cardAmount || 0 });
-    }
-    if (paymentData.paymentMethod === 'zelle' || paymentData.paymentMethod === 'venmo') {
-      tenderDetails.push({ method: 'Card/Zelle/Wire', amount: totalAmount });
-    }
+    // The amount kept, not the cash handed over before change
+    tenderDetails.push({
+      method: paymentData.paymentMethod === 'cash' ? 'Cash' : 'Card/Zelle/Wire',
+      amount: totalAmount,
+    });
     
     const paymentRecord = await addDoc(paymentsRef, {
-      customerId: job.customerId || 'Aj0l1O2kJcvlF3J0uVMX', // Use walk-in customer ID if no customer
+      customerId: job.customerId || WALK_IN_CUSTOMER_ID,
       paymentDate: serverTimestamp(),
       recordedBy: 'system_repair', // Indicate this is from repair system
       amountPaid: totalAmount,
@@ -922,6 +846,8 @@ export async function generateRepairInvoice(
       invoiceGenerated: true,
       isPaid: true,
       completedAt: serverTimestamp(),
+      paidAt: serverTimestamp(),
+      totalAmount,
       invoiceId: invoiceDoc.id,
       paymentId: paymentId,
       updatedAt: serverTimestamp(),
@@ -935,7 +861,8 @@ export async function generateRepairInvoice(
     
     return { 
       success: true, 
-      invoiceId: repairInvoiceNumber, // Return the proper REP-XXX number instead of document ID
+      invoiceId: invoiceDoc.id,
+      invoiceNumber: repairInvoiceNumber,
     };
   } catch (error) {
     console.error('Error generating repair invoice:', error);

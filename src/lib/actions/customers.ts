@@ -2,12 +2,13 @@
 'use server';
 
 import { db, isConfigured } from '@/lib/firebase';
-import { collection, getDocs, query, orderBy, addDoc, serverTimestamp, doc, where, getDoc } from 'firebase/firestore';
+import { collection, getDocs, query, orderBy, addDoc, serverTimestamp, doc, where, getDoc, updateDoc } from 'firebase/firestore';
 import type { Customer, Invoice, InvoiceDetail, InvoiceItem, Payment } from '../types';
 import { customerBalances } from '../customer-balance';
+import { readInvoiceItems } from '../invoice-items';
+import { digitsOnly } from '../search-utils';
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
-import Link from 'next/link';
 
 const DATA_PATH = 'app-data/cellsmart-data';
 const CUSTOMERS_COLLECTION = 'customers';
@@ -49,7 +50,7 @@ export async function getCustomers(): Promise<Customer[]> {
     // Process invoices to calculate stats
     invoicesSnapshot.docs.forEach(doc => {
       const invoice = doc.data() as Invoice;
-      if (invoice.customerId === 'walk-in' || !invoice.customerId) return;
+      if (invoice.status === 'Voided' || invoice.customerId === 'walk-in' || !invoice.customerId) return;
 
       if (!customerInvoiceData[invoice.customerId]) {
         customerInvoiceData[invoice.customerId] = { totalInvoices: 0, totalSpent: 0 };
@@ -215,11 +216,9 @@ export async function getCustomerDetails(id: string): Promise<{ customer: Custom
     let totalSpent = 0;
     const invoicePromises = invoicesSnapshot.docs.map(async (doc) => {
         const invoiceData = doc.data() as Invoice;
-        totalSpent += invoiceData.total;
+        if (invoiceData.status !== 'Voided') totalSpent += invoiceData.total;
 
-        const itemsCollectionRef = collection(doc.ref, 'invoice_items');
-        const itemsSnapshot = await getDocs(itemsCollectionRef);
-        const items = itemsSnapshot.docs.map(itemDoc => ({ id: itemDoc.id, ...itemDoc.data() } as InvoiceItem));
+        const items = await readInvoiceItems(doc.ref, invoiceData);
 
         return {
           id: doc.id,
@@ -246,24 +245,65 @@ export async function getCustomerDetails(id: string): Promise<{ customer: Custom
   }
 }
 
+/** Links repair jobs that have no customer to the customer with the same phone number. */
 export async function linkUnlinkedRepairJobs(): Promise<{ success: boolean; linkedCount?: number; error?: string }> {
   if (!isConfigured) {
     return { success: false, error: 'Firebase is not configured.' };
   }
 
   try {
-    // This is a placeholder function for linking repair jobs to customers
-    // In a real implementation, you would:
-    // 1. Query for repair jobs that don't have linked customer IDs
-    // 2. Match them by phone number or other criteria to existing customers
-    // 3. Update the jobs with the correct customer references
-    
-    // For now, return a success response with 0 linked jobs
-    console.log('LinkUnlinkedRepairJobs called - functionality not fully implemented');
-    
-    return { success: true, linkedCount: 0 };
+    const dataDocRef = doc(db, DATA_PATH);
+    const [customers, jobs] = await Promise.all([
+      getDocs(collection(dataDocRef, CUSTOMERS_COLLECTION)),
+      getDocs(collection(dataDocRef, 'repair-jobs')),
+    ]);
+    const customerByPhone = new Map<string, string>();
+    customers.docs.forEach(c => {
+      const phone = digitsOnly(c.data().phone);
+      if (phone.length >= 7) customerByPhone.set(phone, c.id);
+    });
+
+    let linkedCount = 0;
+    for (const job of jobs.docs) {
+      const customerId = job.data().customerId ? undefined : customerByPhone.get(digitsOnly(job.data().customerPhone));
+      if (!customerId) continue;
+      await updateDoc(job.ref, { customerId });
+      linkedCount++;
+    }
+    revalidatePath('/dashboard/repair-customers');
+    return { success: true, linkedCount };
   } catch (error) {
     console.error('Error linking repair jobs:', error);
     return { success: false, error: 'Failed to link repair jobs to customers.' };
+  }
+}
+
+/** Changes a customer's contact details. Only the name is required, as when adding one from a sale. */
+export async function updateCustomer(
+  id: string,
+  input: { name: string; phone?: string; email?: string; address?: string; notes?: string }
+): Promise<{ success: boolean; error?: string }> {
+  const parsed = QuickCustomerSchema.safeParse(input);
+  if (!parsed.success) {
+    return { success: false, error: parsed.error.errors.map(e => e.message).join(' ') };
+  }
+  if (!isConfigured) {
+    return { success: false, error: 'Firebase is not configured.' };
+  }
+  try {
+    const { name, phone = '', email = '' } = parsed.data;
+    await updateDoc(doc(doc(db, DATA_PATH), `${CUSTOMERS_COLLECTION}/${id}`), {
+      name,
+      phone,
+      email,
+      address: (input.address || '').trim(),
+      notes: (input.notes || '').trim(),
+    });
+    revalidatePath('/dashboard/customers');
+    revalidatePath(`/dashboard/customers/${id}`);
+    return { success: true };
+  } catch (error) {
+    console.error('Error updating customer:', error);
+    return { success: false, error: 'Failed to save the customer.' };
   }
 }

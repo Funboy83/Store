@@ -24,7 +24,7 @@ export function RecentSales({ sales, totalSalesCount }: RecentSalesProps) {
       <CardHeader>
         <CardTitle>Recent Sales</CardTitle>
         <CardDescription>
-          {totalSalesCount ? `You made ${totalSalesCount} sales this month.` : 'Recent customer transactions.'}
+          {totalSalesCount ? `${totalSalesCount} sales in total.` : 'Recent customer transactions.'}
         </CardDescription>
       </CardHeader>
       <CardContent>

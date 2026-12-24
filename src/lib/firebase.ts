@@ -1,5 +1,5 @@
 import { initializeApp, getApps, getApp, FirebaseApp } from 'firebase/app';
-import { getFirestore, Firestore, enableNetwork, connectFirestoreEmulator } from 'firebase/firestore';
+import { getFirestore, initializeFirestore, Firestore, enableNetwork } from 'firebase/firestore';
 import { getAuth, Auth } from 'firebase/auth';
 
 const firebaseConfig = {
@@ -24,10 +24,12 @@ if (isConfigured) {
   try {
     if (!getApps().length) {
       app = initializeApp(firebaseConfig);
+      // Optional fields left empty are skipped instead of making the whole save fail
+      db = initializeFirestore(app, { ignoreUndefinedProperties: true });
     } else {
       app = getApp();
+      db = getFirestore(app);
     }
-    db = getFirestore(app);
     auth = getAuth(app);
     
     // Enable offline persistence for better performance

@@ -12,7 +12,9 @@ import type { Invoice, InvoiceItem, Product, Customer, InvoiceDetail, InvoiceHis
 import { getInventory } from './inventory';
 import { _createPaymentWithinTransaction } from './payment';
 import { imeiFromInvoiceItem } from '../imei';
-import { addMonths, todayIso } from '../warranty-utils';
+import { addMonths, dateOrToday } from '../warranty-utils';
+import { WALK_IN_CUSTOMER_ID, isWalkIn } from '../walk-in';
+import { readInvoiceItems } from '../invoice-items';
 import { isSerializedItem, serializedItemsError, stockIdOf } from '../sale-lines';
 
 const InvoiceSummarySchema = z.object({
@@ -51,8 +53,22 @@ const CATALOG_COLLECTION = 'phone_catalog';
 const WARRANTIES_COLLECTION = 'warranties';
 const CUSTOMERS_COLLECTION = 'customers';
 const PAYMENTS_COLLECTION = 'payments';
-const WALK_IN_CUSTOMER_ID = 'Aj0l1O2kJcvlF3J0uVMX';
 
+
+function walkInCustomer(saved: Customer | undefined, name?: string): Customer {
+  return {
+    email: '',
+    phone: '',
+    createdAt: new Date().toISOString(),
+    totalInvoices: 0,
+    totalSpent: 0,
+    debt: 0,
+    status: 'active',
+    ...saved,
+    id: WALK_IN_CUSTOMER_ID,
+    name: name || 'Walk-In Customer',
+  };
+}
 
 export async function getInvoices(): Promise<InvoiceDetail[]> {
   if (!isConfigured) {
@@ -89,20 +105,16 @@ export async function getInvoices(): Promise<InvoiceDetail[]> {
       const createdAt = invoiceData.createdAt?.toDate ? invoiceData.createdAt.toDate().toISOString() : new Date().toISOString();
 
       // Fetch items and history in parallel
-      const [itemsSnapshot, historySnapshot] = await Promise.all([
-        getDocs(collection(invoiceDoc.ref, 'invoice_items')),
+      const [items, historySnapshot] = await Promise.all([
+        readInvoiceItems(invoiceDoc.ref, invoiceData),
         getDocs(collection(invoiceDoc.ref, 'edit_history'))
       ]);
 
-      const items = itemsSnapshot.docs.map(itemDoc => ({ id: itemDoc.id, ...itemDoc.data() } as InvoiceItem));
       const isEdited = historySnapshot.size > 1;
 
       let customer: Customer | undefined;
-      if (invoiceData.customerId === WALK_IN_CUSTOMER_ID) {
-        customer = customerMap.get(WALK_IN_CUSTOMER_ID);
-        if (customer) {
-            customer = { ...customer, name: invoiceData.customerName || 'Walk-In Customer' };
-        }
+      if (isWalkIn(invoiceData.customerId)) {
+        customer = walkInCustomer(customerMap.get(WALK_IN_CUSTOMER_ID), invoiceData.customerName);
       } else {
         customer = customerMap.get(invoiceData.customerId);
       }
@@ -132,7 +144,7 @@ export async function getInvoices(): Promise<InvoiceDetail[]> {
         if (indexA !== indexB) {
             return indexA - indexB;
         }
-        return new Date(b.createdAt).getTime() - new Date(b.createdAt).getTime();
+        return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
     });
 
     return invoiceDetails;
@@ -158,28 +170,22 @@ export async function getInvoiceById(id: string): Promise<InvoiceDetail | null> 
         const invoiceData = invoiceSnap.data() as Invoice;
         const createdAt = invoiceData.createdAt?.toDate ? invoiceData.createdAt.toDate().toISOString() : new Date().toISOString();
 
-        const itemsCollectionRef = collection(invoiceSnap.ref, 'invoice_items');
-        const itemsSnapshot = await getDocs(itemsCollectionRef);
-        const items = itemsSnapshot.docs
-            .map(itemDoc => ({ id: itemDoc.id, ...itemDoc.data() } as InvoiceItem))
-            .sort((a, b) => (a.position ?? 0) - (b.position ?? 0));
+        const items = await readInvoiceItems(invoiceSnap.ref, invoiceData);
 
-        const customerRef = doc(dataDocRef, `${CUSTOMERS_COLLECTION}/${invoiceData.customerId}`);
+        const walkIn = isWalkIn(invoiceData.customerId);
+        const customerRef = doc(dataDocRef, `${CUSTOMERS_COLLECTION}/${walkIn ? WALK_IN_CUSTOMER_ID : invoiceData.customerId}`);
         const customerSnap = await getDoc(customerRef);
         
-        if (!customerSnap.exists()) {
+        if (!customerSnap.exists() && !walkIn) {
             throw new Error(`Customer with ID ${invoiceData.customerId} not found for invoice ${id}`);
         }
         const customerData = customerSnap.data();
-        const customer = { 
-            id: customerSnap.id,
+        let customer = { 
             ...customerData,
-            createdAt: customerData.createdAt?.toDate ? customerData.createdAt.toDate().toISOString() : new Date().toISOString(),
+            id: customerSnap.id,
+            createdAt: customerData?.createdAt?.toDate ? customerData.createdAt.toDate().toISOString() : new Date().toISOString(),
          } as Customer;
-
-        if (invoiceData.customerId === WALK_IN_CUSTOMER_ID) {
-            customer.name = invoiceData.customerName || 'Walk-In Customer';
-        }
+        if (walkIn) customer = walkInCustomer(customer, invoiceData.customerName);
 
         // Fetch related payments
         let payments: Payment[] = [];
@@ -331,7 +337,7 @@ function writePhoneSale(batch: WriteBatch, sale: PhoneSale) {
 
   // Warranty ticket for this phone
   if (months > 0) {
-    const saleDate = /^\d{4}-\d{2}-\d{2}$/.test(issueDate || '') ? issueDate! : todayIso();
+    const saleDate = dateOrToday(issueDate);
     batch.set(doc(collection(dataDocRef, WARRANTIES_COLLECTION)), {
       imei: product.imei,
       inventoryId: product.id,
@@ -421,13 +427,20 @@ export async function sendInvoice({ invoiceData, items, customer, cashAmount, ca
       return { success: false, error: 'Customer is required.' };
     }
 
-    const totalPaid = cashAmount + cardAmount;
+    // Money handed back as change was never kept, so it is not recorded as paid
+    const cents = (n: number) => Math.round(n * 100) / 100;
+    const change = Math.max(0, cents(cashAmount + cardAmount - invoiceData.total));
+    const cashKept = cents(Math.max(0, cashAmount - change));
+    const cardKept = cents(cardAmount - Math.max(0, change - cashAmount));
+    const totalPaid = cents(cashKept + cardKept);
 
     try {
+        // Numbered now, not when the page was opened, so two open sale pages can't share a number
+        const invoiceNumber = await getLatestInvoiceNumber();
         const batch = writeBatch(db);
         const dataDocRef = doc(db, DATA_PATH);
 
-        const amountDue = invoiceData.total - totalPaid;
+        const amountDue = cents(invoiceData.total - totalPaid);
         let status: Invoice['status'] = 'Draft';
         if (totalPaid <= 0 && invoiceData.total > 0) status = 'Unpaid';
         else if (amountDue > 0) status = 'Partial';
@@ -435,6 +448,7 @@ export async function sendInvoice({ invoiceData, items, customer, cashAmount, ca
 
         const finalInvoiceData: any = {
             ...invoiceData,
+            invoiceNumber,
             status,
             amountPaid: totalPaid,
             paymentIds: [],
@@ -447,7 +461,7 @@ export async function sendInvoice({ invoiceData, items, customer, cashAmount, ca
               batch, 
               customer.id, 
               totalPaid, 
-              { cashAmount, cardAmount, checkAmount: 0 },
+              { cashAmount: cashKept, cardAmount: cardKept, checkAmount: 0 },
               [invoiceRef.id]
             );
             // Update the invoice with the actual payment ID
@@ -468,7 +482,7 @@ export async function sendInvoice({ invoiceData, items, customer, cashAmount, ca
         revalidatePath('/dashboard/customers');
         revalidatePath('/dashboard/finance');
 
-        return { success: true, invoiceId: invoiceRef.id };
+        return { success: true, invoiceId: invoiceRef.id, invoiceNumber };
 
     } catch (error) {
         console.error('Error sending invoice and updating inventory:', error);

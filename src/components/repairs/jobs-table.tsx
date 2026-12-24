@@ -5,8 +5,9 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { RepairJob } from '@/lib/types';
+import { repairTotals } from '@/lib/repair-totals';
 import { formatDistanceToNow } from 'date-fns';
-import { Eye, Phone, Edit } from 'lucide-react';
+import { Eye, Phone } from 'lucide-react';
 import Link from 'next/link';
 
 interface JobsTableProps {
@@ -64,7 +65,7 @@ export function JobsTable({ jobs }: JobsTableProps) {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>All Repair Jobs ({jobs.length})</CardTitle>
+        <CardTitle>Repair Jobs ({jobs.length})</CardTitle>
       </CardHeader>
       <CardContent>
         <Table>
@@ -113,13 +114,8 @@ export function JobsTable({ jobs }: JobsTableProps) {
                 <TableCell>
                   <div>
                     <div className="font-medium">
-                      ${job.actualCost || job.estimatedCost}
+                      ${(job.totalAmount ?? repairTotals(job).totalAmount).toFixed(2)}
                     </div>
-                    {job.actualCost && job.actualCost !== job.estimatedCost && (
-                      <div className="text-xs text-muted-foreground">
-                        Est: ${job.estimatedCost}
-                      </div>
-                    )}
                   </div>
                 </TableCell>
                 <TableCell>
@@ -134,17 +130,10 @@ export function JobsTable({ jobs }: JobsTableProps) {
                         <Eye className="h-4 w-4" />
                       </Link>
                     </Button>
-                    <Button 
-                      variant="ghost" 
-                      size="sm"
-                      disabled={job.isPaid}
-                      className={job.isPaid ? "opacity-50 cursor-not-allowed" : ""}
-                      title={job.isPaid ? "Cannot edit paid jobs" : "Edit job"}
-                    >
-                      <Edit className="h-4 w-4" />
-                    </Button>
-                    <Button variant="ghost" size="sm">
-                      <Phone className="h-4 w-4" />
+                    <Button variant="ghost" size="sm" asChild>
+                      <a href={`tel:${job.customerPhone}`} aria-label={`Call ${job.customerName}`}>
+                        <Phone className="h-4 w-4" />
+                      </a>
                     </Button>
                   </div>
                 </TableCell>

@@ -3,6 +3,7 @@
 
 import { useState } from 'react';
 import { getCustomers } from '@/lib/actions/customers';
+import { getRefundStats } from '@/lib/actions/refund';
 import { CustomerTable } from '@/app/dashboard/customers/customer-table';
 import { RefundStats } from '@/components/refund-exchange/stats-cards';
 import type { Customer, InvoiceDetail } from '@/lib/types';
@@ -99,10 +100,12 @@ export default function RefundExchangePage() {
     const [customers, setCustomers] = useState<Customer[]>([]);
     const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(null);
     const [isModalOpen, setIsModalOpen] = useState(false);
+    const [stats, setStats] = useState({ refunds: 0, exchanges: 0, refundedValue: 0 });
 
     useAsyncEffect(async () => {
-        const fetchedCustomers = await getCustomers();
+        const [fetchedCustomers, refundStats] = await Promise.all([getCustomers(), getRefundStats()]);
         setCustomers(fetchedCustomers);
+        setStats(refundStats);
     }, []);
 
     const handleRowClick = (customer: Customer) => {
@@ -110,21 +113,13 @@ export default function RefundExchangePage() {
         setIsModalOpen(true);
     };
 
-    const stats = {
-        totalRefunds: 24,
-        totalExchanges: 18,
-        pendingActions: 5,
-        refundedValue: 4892.50,
-    };
-
     return (
         <>
             <div className="flex flex-col gap-6">
                 <h1 className="text-3xl font-bold tracking-tight">Refund & Exchange</h1>
                 <RefundStats
-                    totalRefunds={stats.totalRefunds}
-                    totalExchanges={stats.totalExchanges}
-                    pendingActions={stats.pendingActions}
+                    totalRefunds={stats.refunds}
+                    totalExchanges={stats.exchanges}
                     refundedValue={stats.refundedValue}
                 />
                 <CustomerTable 

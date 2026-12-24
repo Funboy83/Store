@@ -153,7 +153,12 @@ export function DataTable<TData, TValue>({
                       key={row.id}
                       data-state={row.getIsSelected() && "selected"}
                       className={cn("hover:bg-muted/50", onRowClick && "cursor-pointer")}
-                      onClick={() => onRowClick?.(row.original)}
+                      onClick={(event) => {
+                        // Buttons, checkboxes and pop-ups in a row have their own action
+                        const target = event.target as HTMLElement
+                        if (!event.currentTarget.contains(target) || target.closest('button, a, input')) return
+                        onRowClick?.(row.original)
+                      }}
                     >
                       {row.getVisibleCells().map((cell) => (
                         <TableCell key={cell.id}>

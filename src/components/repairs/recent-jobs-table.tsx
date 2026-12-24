@@ -4,6 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { RepairJob } from '@/lib/types';
+import { repairTotals } from '@/lib/repair-totals';
 import { formatDistanceToNow } from 'date-fns';
 import { Eye, Phone } from 'lucide-react';
 import Link from 'next/link';
@@ -31,6 +32,8 @@ const getStatusColor = (status: RepairJob['status']) => {
 
 const getStatusIcon = (status: RepairJob['status']) => {
   switch (status) {
+    case 'Pending':
+      return '🕒';
     case 'Waiting for Parts':
       return '⏳';
     case 'In Progress':
@@ -98,13 +101,8 @@ export function RecentJobsTable({ jobs }: RecentJobsTableProps) {
                 <div className="flex items-center space-x-2 text-right">
                   <div className="text-sm">
                     <div className="font-medium">
-                      ${job.actualCost || job.estimatedCost}
+                      ${(job.totalAmount ?? repairTotals(job).totalAmount).toFixed(2)}
                     </div>
-                    {job.actualCost && job.actualCost !== job.estimatedCost && (
-                      <div className="text-xs text-muted-foreground">
-                        Est: ${job.estimatedCost}
-                      </div>
-                    )}
                   </div>
                   <div className="flex space-x-1">
                     <Button variant="ghost" size="sm" asChild>
@@ -112,8 +110,10 @@ export function RecentJobsTable({ jobs }: RecentJobsTableProps) {
                         <Eye className="h-4 w-4" />
                       </Link>
                     </Button>
-                    <Button variant="ghost" size="sm">
-                      <Phone className="h-4 w-4" />
+                    <Button variant="ghost" size="sm" asChild>
+                      <a href={`tel:${job.customerPhone}`} aria-label={`Call ${job.customerName}`}>
+                        <Phone className="h-4 w-4" />
+                      </a>
                     </Button>
                   </div>
                 </div>

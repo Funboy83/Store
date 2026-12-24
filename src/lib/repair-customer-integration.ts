@@ -1,26 +1,12 @@
 import { getCustomers } from '@/lib/actions/customers';
+import { matchScore } from '@/lib/search-utils';
 import { Customer } from '@/lib/types';
-import { mockRepairCustomers } from '@/lib/mock-repair-data';
 
 /**
  * Get all customers for repair system - integrates with existing customer database
  */
 export async function getRepairCustomers(): Promise<Customer[]> {
-  try {
-    // Try to get customers from Firebase first
-    const firebaseCustomers = await getCustomers();
-    
-    if (firebaseCustomers && firebaseCustomers.length > 0) {
-      return firebaseCustomers;
-    }
-    
-    // Fallback to mock data if Firebase is not available
-    return mockRepairCustomers;
-  } catch (error) {
-    console.error('Error fetching repair customers:', error);
-    // Return mock data as fallback
-    return mockRepairCustomers;
-  }
+  return getCustomers();
 }
 
 /**
@@ -29,12 +15,11 @@ export async function getRepairCustomers(): Promise<Customer[]> {
 export async function searchCustomersForRepair(query: string): Promise<Customer[]> {
   const customers = await getRepairCustomers();
   
-  const lowerQuery = query.toLowerCase();
-  return customers.filter(customer =>
-    customer.name.toLowerCase().includes(lowerQuery) ||
-    customer.phone.includes(query) ||
-    (customer.email && customer.email.toLowerCase().includes(lowerQuery))
-  );
+  return customers
+    .map(customer => ({ customer, score: matchScore(query, { name: customer.name, phone: customer.phone, extra: [customer.email] }) }))
+    .filter(match => match.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .map(match => match.customer);
 }
 
 /**
@@ -73,21 +58,6 @@ export async function getCustomerSuggestions(query: string, limit: number = 5): 
   
   const results = await searchCustomersForRepair(query);
   return results.slice(0, limit);
-}
-
-/**
- * Get customer repair history count (simulated for now)
- */
-export function getCustomerRepairCount(customerId: string): number {
-  // In a real implementation, this would query repair jobs by customer ID
-  // For now, return a simulated count
-  const repairCounts: Record<string, number> = {
-    'cust-001': 3,
-    'cust-002': 1,
-    'cust-003': 2,
-  };
-  
-  return repairCounts[customerId] || 0;
 }
 
 /**

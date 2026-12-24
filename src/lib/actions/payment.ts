@@ -10,9 +10,10 @@
 
 import { revalidatePath } from 'next/cache';
 import { db, isConfigured } from '@/lib/firebase';
-import { collection, doc, runTransaction, serverTimestamp, getDocs, where, query, orderBy, increment, WriteBatch, writeBatch, collectionGroup, getDoc } from 'firebase/firestore';
+import { collection, doc, runTransaction, serverTimestamp, getDocs, where, query, orderBy, increment, WriteBatch, getDoc } from 'firebase/firestore';
 import type { Invoice, Customer, TenderDetail, Payment, PaymentDetail, InvoiceDetail, InvoiceItem } from '@/lib/types';
 import { getCustomers } from './customers';
+import { readInvoiceItems } from '../invoice-items';
 
 interface ApplyPaymentPayload {
   customerId: string;
@@ -61,9 +62,7 @@ export async function getPayments(): Promise<PaymentDetail[]> {
           const invoiceCustomer = customerMap.get(invoiceData.customerId);
           if (!invoiceCustomer) return null;
 
-          const itemsCollectionRef = collection(invoiceRef, 'invoice_items');
-          const itemsSnapshot = await getDocs(itemsCollectionRef);
-          const items = itemsSnapshot.docs.map(itemDoc => ({ id: itemDoc.id, ...itemDoc.data() } as InvoiceItem));
+          const items = await readInvoiceItems(invoiceRef, invoiceData);
 
           return {
               ...invoiceData,
@@ -159,95 +158,6 @@ export async function applyPayment(payload: ApplyPaymentPayload): Promise<{ succ
 
   try {
     await runTransaction(db, async (transaction) => {
-      const dataDocRef = doc(db, DATA_PATH);
-      const customerRef = doc(dataDocRef, `${CUSTOMERS_COLLECTION}/${customerId}`);
-      const invoicesCollectionRef = collection(dataDocRef, INVOICES_COLLECTION);
-      
-      // --- 1. READ PHASE ---
-      const customerDoc = await transaction.get(customerRef);
-      if (!customerDoc.exists()) {
-        throw new Error("Customer not found.");
-      }
-
-      const outstandingInvoicesQuery = query(
-        invoicesCollectionRef,
-        where('customerId', '==', customerId),
-        where('status', 'in', ['Unpaid', 'Partial'])
-      );
-      
-      const querySnapshot = await getDocs(outstandingInvoicesQuery);
-      
-      const outstandingInvoices = querySnapshot.docs
-        .map(d => ({ id: d.id, ...d.data() } as Invoice))
-        .sort((a, b) => new Date(a.issueDate).getTime() - new Date(b.issueDate).getTime());
-
-      // --- 2. LOGIC/CALCULATION PHASE (IN-MEMORY) ---
-      let paymentRemaining = totalPaid;
-      const appliedInvoiceIds: string[] = [];
-      const invoiceUpdates: { ref: any; data: any }[] = [];
-
-      for (const invoice of outstandingInvoices) {
-        if (paymentRemaining <= 0) break;
-        
-        const invoiceRef = doc(dataDocRef, `${INVOICES_COLLECTION}/${invoice.id}`);
-        const currentAmountPaid = invoice.amountPaid || 0;
-        const amountDueOnInvoice = invoice.total - currentAmountPaid;
-        
-        if (amountDueOnInvoice <= 0) continue;
-
-        const amountToApply = Math.min(paymentRemaining, amountDueOnInvoice);
-        const newAmountPaid = currentAmountPaid + amountToApply;
-        
-        let newStatus: Invoice['status'] = 'Partial';
-        if (newAmountPaid >= invoice.total) {
-          newStatus = 'Paid';
-        }
-        
-        invoiceUpdates.push({
-          ref: invoiceRef,
-          data: {
-            amountPaid: newAmountPaid,
-            status: newStatus,
-            paymentIds: [...(invoice.paymentIds || []), 'placeholder_payment_id'], // Placeholder
-          }
-        });
-
-        appliedInvoiceIds.push(invoice.id);
-        paymentRemaining -= amountToApply;
-      }
-      
-      const currentDebt = customerDoc.data().debt || 0;
-      const newDebt = Math.max(0, currentDebt - totalPaid);
-
-      // --- 3. WRITE PHASE (using WriteBatch inside transaction) ---
-      const batch = writeBatch(db); // Use a batch to manage writes
-
-      const paymentId = await _createPaymentWithinTransaction(
-        batch,
-        customerId,
-        totalPaid,
-        { cashAmount, checkAmount, cardAmount },
-        appliedInvoiceIds,
-        'payment',
-        notes
-      );
-
-      for (const update of invoiceUpdates) {
-        const paymentIds = update.data.paymentIds.map((id: string) => id === 'placeholder_payment_id' ? paymentId : id);
-        batch.update(update.ref, { ...update.data, paymentIds });
-      }
-      
-      batch.update(customerRef, { debt: newDebt });
-
-      // The transaction will commit the batch.
-      // This is a subtle point: you don't commit the batch yourself.
-      // The transaction object will handle it.
-      // To pass writes to the transaction, we must use transaction.set/update/delete.
-      // Let's refactor to use transaction directly instead of a batch.
-    });
-
-    // Re-running with direct transaction writes as 'batch' inside 'runTransaction' is not the standard pattern.
-     await runTransaction(db, async (transaction) => {
       const dataDocRef = doc(db, DATA_PATH);
       const customerRef = doc(dataDocRef, `${CUSTOMERS_COLLECTION}/${customerId}`);
       const invoicesCollectionRef = collection(dataDocRef, INVOICES_COLLECTION);

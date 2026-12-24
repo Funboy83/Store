@@ -6,7 +6,7 @@ import Link from "next/link";
 import { ColumnDef } from "@tanstack/react-table"
 import { Badge } from "@/components/ui/badge"
 import { PaymentDetail, InvoiceDetail } from "@/lib/types"
-import { MoreHorizontal, StickyNote, Undo2 } from "lucide-react"
+import { StickyNote, Undo2 } from "lucide-react"
 import { Button } from "../ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "../ui/popover"
 import {
@@ -150,15 +150,4 @@ export const columns: ColumnDef<PaymentDetail>[] = [
         )
     }
   },
-  {
-      id: "actions",
-      cell: () => {
-          return (
-                <Button variant="ghost" className="h-8 w-8 p-0">
-                    <span className="sr-only">Open menu</span>
-                    <MoreHorizontal className="h-4 w-4" />
-                </Button>
-          )
-      }
-  }
 ]

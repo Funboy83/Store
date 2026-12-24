@@ -5,7 +5,7 @@
 import { useState, useEffect, useMemo } from 'react';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
-import { PlusCircle, ListFilter, ReceiptText } from 'lucide-react';
+import { PlusCircle, ReceiptText } from 'lucide-react';
 import { PageHeader } from '@/components/layout/page-header';
 import { getInvoices, archiveInvoice } from '@/lib/actions/invoice';
 import {
@@ -135,14 +135,6 @@ export default function InvoicesPage() {
             </button>
           ))}
         </div>
-        <Button
-          variant="outline"
-          className="ml-auto"
-          onClick={() => toast({ title: 'Coming Soon!', description: 'Advanced filtering will be available in a future update.'})}
-        >
-          <ListFilter className="mr-2 h-4 w-4" />
-          Filters
-        </Button>
       </div>
 
 

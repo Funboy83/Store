@@ -1,7 +1,6 @@
 import { RepairStatsCards } from '@/components/repairs/repair-stats-cards';
 import { RecentJobsTable } from '@/components/repairs/recent-jobs-table';
 import { PendingPickups } from '@/components/repairs/pending-pickups';
-import { InventoryStatsCard } from '@/components/repairs/inventory-stats-card';
 import { getRepairJobStats } from '@/lib/actions/repair-jobs';
 import { Button } from '@/components/ui/button';
 import { Plus, Search, Hammer, DollarSign, CalendarDays, TrendingUp } from 'lucide-react';
@@ -52,7 +51,7 @@ export default async function RepairDashboardPage() {
             </div>
             <div>
               <p className="text-xs font-medium text-muted-foreground sm:text-sm">{r.label}</p>
-              <p className="text-lg font-bold tabular-nums sm:text-2xl">${r.value}</p>
+              <p className="text-lg font-bold tabular-nums sm:text-2xl">${r.value.toFixed(2)}</p>
             </div>
           </Card>
         ))}
@@ -69,9 +68,6 @@ export default async function RepairDashboardPage() {
         <div className="lg:col-span-2 space-y-6">
           {/* Pending Pickups */}
           <PendingPickups jobs={stats.pendingPickups} />
-          
-          {/* Inventory Integration */}
-          <InventoryStatsCard />
         </div>
       </div>
 

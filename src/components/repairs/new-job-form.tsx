@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils';
 import { useRouter } from 'next/navigation';
 import { AddableCombobox } from '@/components/inventory/addable-combobox';
 import { getBrandOptions, addBrandOption } from '@/lib/actions/options';
-import { addCustomer } from '@/lib/actions/customers';
+import { quickAddCustomer } from '@/lib/actions/customers';
 import { createRepairJob } from '@/lib/actions/repair-jobs';
 import { getWarrantiesForImei } from '@/lib/actions/warranties';
 import { warrantyState, daysLeft } from '@/lib/warranty-utils';
@@ -22,6 +22,7 @@ import { normalizeImei, isValidImeiOrSerial } from '@/lib/imei';
 import { 
   getCustomerSuggestions, 
   getCustomerByPhone,
+  getRepairCustomerById,
   formatCustomerForDisplay 
 } from '@/lib/repair-customer-integration';
 import { 
@@ -184,6 +185,13 @@ export function NewJobForm() {
     setCustomerSuggestions([]);
   };
 
+  // "Create New Job" on a customer opens this page with that customer already picked
+  useEffect(() => {
+    const id = new URLSearchParams(window.location.search).get('customerId');
+    if (!id) return;
+    getRepairCustomerById(id).then(customer => customer && handleCustomerSelect(customer));
+  }, []);
+
   // Handle email changes
   const handleEmailChange = (email: string) => {
     setCustomerEmail(email);
@@ -251,31 +259,14 @@ export function NewJobForm() {
 
     startTransition(async () => {
       try {
-        // Create FormData to match the addCustomer function signature
-        const formData = new FormData();
-        formData.append('name', newCustomerName);
-        formData.append('phone', newCustomerPhone);
-        formData.append('email', newCustomerEmail || '');
-        formData.append('notes', '');
+        const result = await quickAddCustomer({
+          name: newCustomerName,
+          phone: newCustomerPhone,
+          email: newCustomerEmail,
+        });
 
-        // Add customer to database
-        const result = await addCustomer({}, formData);
-        
         if (result.success) {
-          // Create customer object for form state
-          const newCustomer: Customer = {
-            id: `new_${Date.now()}`, // Temporary ID - will be updated when form submits
-            name: newCustomerName,
-            phone: newCustomerPhone,
-            email: newCustomerEmail || '',
-            address: '',
-            notes: '',
-            createdAt: new Date().toISOString(),
-            totalInvoices: 0,
-            totalSpent: 0,
-            debt: 0,
-            status: 'active',
-          };
+          const newCustomer = result.customer;
 
           setSelectedCustomer(newCustomer);
           setCustomerName(newCustomer.name);
@@ -292,16 +283,9 @@ export function NewJobForm() {
             description: 'New customer added to database successfully.',
           });
         } else {
-          // Handle validation errors
-          let errorMessage = 'Please check your input.';
-          if (result.errors) {
-            const errors = Object.values(result.errors).flat();
-            errorMessage = errors.join('. ');
-          }
-          
           toast({
-            title: 'Validation Error',
-            description: errorMessage,
+            title: 'Customer not added',
+            description: result.error,
             variant: 'destructive',
           });
         }
