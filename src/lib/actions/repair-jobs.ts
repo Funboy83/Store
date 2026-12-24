@@ -170,7 +170,7 @@ export async function createRepairJob(data: CreateRepairJobData): Promise<{ succ
       serialNumber: data.serialNumber || '',
       problemDescription: data.problemDescription,
       deviceConditions: data.deviceConditions,
-      status: 'Pending' as JobStatus,
+      status: 'Pending',
       priority: data.priority,
       estimatedCost: data.estimatedCost,
       actualCost: 0,

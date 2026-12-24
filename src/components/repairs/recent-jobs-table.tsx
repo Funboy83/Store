@@ -32,6 +32,8 @@ const getStatusColor = (status: RepairJob['status']) => {
 
 const getStatusIcon = (status: RepairJob['status']) => {
   switch (status) {
+    case 'Pending':
+      return '🕒';
     case 'Waiting for Parts':
       return '⏳';
     case 'In Progress':

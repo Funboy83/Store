@@ -44,6 +44,7 @@ interface JobDetailViewProps {
 }
 
 const jobStatuses: JobStatus[] = [
+  'Pending',
   'Waiting for Parts',
   'In Progress',
   'Ready for Pickup',

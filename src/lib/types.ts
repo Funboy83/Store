@@ -250,6 +250,7 @@ export type CreditNoteDetail = CreditNote & {
 
 // Repair Shop Types
 export type JobStatus = 
+  | 'Pending'
   | 'Waiting for Parts'
   | 'In Progress' 
   | 'Ready for Pickup'
