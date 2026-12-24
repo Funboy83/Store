@@ -4,6 +4,9 @@ import { getCustomers } from '@/lib/actions/customers';
 import { CustomerTable } from './customer-table';
 import { CustomerStats } from '@/components/customers/stats-cards';
 
+// What customers owe must be current, not a saved copy of the page
+export const dynamic = 'force-dynamic';
+
 export default async function CustomersPage() {
   const customers = await getCustomers();
 

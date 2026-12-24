@@ -3,7 +3,8 @@
 
 import { db, isConfigured } from '@/lib/firebase';
 import { collection, getDocs, query, orderBy, addDoc, serverTimestamp, doc, where, getDoc } from 'firebase/firestore';
-import type { Customer, Invoice, InvoiceDetail, InvoiceItem } from '../types';
+import type { Customer, Invoice, InvoiceDetail, InvoiceItem, Payment } from '../types';
+import { customerBalances } from '../customer-balance';
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
 import Link from 'next/link';
@@ -11,6 +12,7 @@ import Link from 'next/link';
 const DATA_PATH = 'app-data/cellsmart-data';
 const CUSTOMERS_COLLECTION = 'customers';
 const INVOICES_COLLECTION = 'invoices';
+const PAYMENTS_COLLECTION = 'payments';
 
 const CustomerSchema = z.object({
   name: z.string().min(2, { message: "Name must be at least 2 characters." }),
@@ -31,11 +33,16 @@ export async function getCustomers(): Promise<Customer[]> {
     
     const customersQuery = query(customersCollectionRef, orderBy('name'));
     
-    // Fetch both customers and invoices in parallel
-    const [customersSnapshot, invoicesSnapshot] = await Promise.all([
+    // Fetch customers, invoices and payments in parallel
+    const [customersSnapshot, invoicesSnapshot, paymentsSnapshot] = await Promise.all([
       getDocs(customersQuery),
-      getDocs(invoicesCollectionRef)
+      getDocs(invoicesCollectionRef),
+      getDocs(collection(dataDocRef, PAYMENTS_COLLECTION))
     ]);
+    const balances = customerBalances(
+      invoicesSnapshot.docs.map(d => d.data() as Invoice),
+      paymentsSnapshot.docs.map(d => d.data() as Payment)
+    );
     
     const customerInvoiceData: Record<string, { totalInvoices: number, totalSpent: number }> = {};
 
@@ -67,7 +74,7 @@ export async function getCustomers(): Promise<Customer[]> {
         createdAt: createdAt,
         totalInvoices: stats.totalInvoices,
         totalSpent: stats.totalSpent,
-        debt: data.debt || 0,
+        debt: balances.get(doc.id) || 0,
         status: data.status || 'active',
       } as Customer
     });
@@ -191,12 +198,19 @@ export async function getCustomerDetails(id: string): Promise<{ customer: Custom
       status: customerData.status || 'active',
       totalInvoices: 0, // Will be calculated next
       totalSpent: 0,   // Will be calculated next
-      debt: customerData.debt || 0,
+      debt: 0, // Worked out from invoices and payments next
     } as Customer;
 
     const invoicesCollectionRef = collection(dataDocRef, INVOICES_COLLECTION);
     const invoicesQuery = query(invoicesCollectionRef, where('customerId', '==', id));
-    const invoicesSnapshot = await getDocs(invoicesQuery);
+    const [invoicesSnapshot, paymentsSnapshot] = await Promise.all([
+      getDocs(invoicesQuery),
+      getDocs(query(collection(dataDocRef, PAYMENTS_COLLECTION), where('customerId', '==', id))),
+    ]);
+    customer.debt = customerBalances(
+      invoicesSnapshot.docs.map(d => d.data() as Invoice),
+      paymentsSnapshot.docs.map(d => d.data() as Payment)
+    ).get(id) || 0;
 
     let totalSpent = 0;
     const invoicePromises = invoicesSnapshot.docs.map(async (doc) => {
