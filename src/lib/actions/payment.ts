@@ -285,7 +285,8 @@ export async function applyPayment(payload: ApplyPaymentPayload): Promise<{ succ
         
         transaction.update(invoiceRef, {
             amountPaid: increment(amountToApply),
-            status: (currentAmountPaid + amountToApply) >= invoice.total ? 'Paid' : 'Partial',
+            // Under half a cent left is only rounding
+            status: invoice.total - (currentAmountPaid + amountToApply) < 0.005 ? 'Paid' : 'Partial',
             paymentIds: [...(invoice.paymentIds || []), paymentRef.id]
         });
 
@@ -306,6 +307,7 @@ export async function applyPayment(payload: ApplyPaymentPayload): Promise<{ succ
         type: 'payment',
         appliedToInvoices: appliedInvoiceIds,
         tenderDetails,
+        ...(paymentRemaining >= 0.005 && { unappliedAmount: Math.round(paymentRemaining * 100) / 100 }),
         ...(notes && { notes }),
       };
       transaction.set(paymentRef, paymentData);
@@ -314,6 +316,7 @@ export async function applyPayment(payload: ApplyPaymentPayload): Promise<{ succ
     });
 
 
+    revalidatePath('/dashboard/customers');
     revalidatePath(`/dashboard/customers/${customerId}`);
     revalidatePath(`/dashboard/customers/${customerId}/payment`);
     revalidatePath('/dashboard/invoices');

@@ -629,11 +629,17 @@ export async function updateInvoice({ originalInvoice, updatedInvoice, updatedIt
         .forEach(w => batch.update(w.ref, { status: 'void', voidReason: 'Removed from invoice' }));
     }
 
-    // --- 5. Adjust the customer's debt by the change in total ---
-    const totalDifference = updatedInvoice.total - originalInvoice.total;
-    if (totalDifference !== 0 && originalInvoice.customer.id !== WALK_IN_CUSTOMER_ID) {
-      const customerRef = doc(dataDocRef, `${CUSTOMERS_COLLECTION}/${originalInvoice.customer.id}`);
-      batch.update(customerRef, { debt: increment(totalDifference) });
+    // --- 5. Keep the stored debt in step, moving it when the invoice changes customer ---
+    const previousCustomerId = currentInvoice.customerId;
+    const adjustDebt = (customerId: string, amount: number) => {
+      if (amount === 0 || customerId === WALK_IN_CUSTOMER_ID) return;
+      batch.update(doc(dataDocRef, `${CUSTOMERS_COLLECTION}/${customerId}`), { debt: increment(amount) });
+    };
+    if (previousCustomerId === updatedInvoice.customerId) {
+      adjustDebt(previousCustomerId, updatedInvoice.total - currentInvoice.total);
+    } else {
+      adjustDebt(previousCustomerId, -currentInvoice.total);
+      adjustDebt(updatedInvoice.customerId, updatedInvoice.total);
     }
 
     await batch.commit();
@@ -646,6 +652,7 @@ export async function updateInvoice({ originalInvoice, updatedInvoice, updatedIt
     revalidatePath(`/dashboard/invoices/${originalInvoice.id}/history`);
     revalidatePath(`/dashboard/customers`);
     revalidatePath(`/dashboard/customers/${originalInvoice.customer.id}`);
+    revalidatePath(`/dashboard/customers/${updatedInvoice.customerId}`);
 
 
     return { success: true };

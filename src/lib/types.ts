@@ -186,6 +186,7 @@ export type Payment = {
     paymentDate: any;
     recordedBy: string;
     amountPaid: number;
+    unappliedAmount?: number; // paid above what was due; kept as credit for the customer
     type: 'payment' | 'refund';
     appliedToInvoices: string[];
     tenderDetails: TenderDetail[];
