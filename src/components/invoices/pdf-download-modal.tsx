@@ -6,7 +6,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Button } from '@/components/ui/button';
 import { Printer } from 'lucide-react';
 import { InvoiceDetail } from '@/lib/types';
-import { generatePuppeteerPrintTemplate } from '@/lib/print-templates';
+import { buildInvoiceHtml } from '@/lib/print-templates';
+import { openPrintWindow } from '@/lib/print-window';
 
 interface PdfDownloadModalProps {
   isOpen: boolean;
@@ -19,18 +20,11 @@ export function PdfDownloadModal({ isOpen, onClose, invoice }: PdfDownloadModalP
 
   /** Opens the printable invoice in a new window, and the print dialog when asked. */
   const openInvoice = (print: boolean) => {
-    const printWindow = window.open('', '_blank', 'width=800,height=600');
-    if (!printWindow) {
+    if (!openPrintWindow(settings => buildInvoiceHtml(invoice, settings), { print, width: 800 })) {
       toast({ title: 'Pop-up blocked', description: 'Allow pop-ups for this site to print invoices.', variant: 'destructive' });
       return;
     }
-    printWindow.document.write(generatePuppeteerPrintTemplate(invoice));
-    printWindow.document.close();
-    if (print) {
-      printWindow.focus();
-      printWindow.print();
-      onClose();
-    }
+    if (print) onClose();
   };
 
   return (
