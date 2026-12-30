@@ -1,9 +1,10 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { AlertCircle, CheckCircle2, Database } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ChevronRight, Database, Printer } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 
 export default function AdminPage() {
@@ -39,6 +40,19 @@ export default function AdminPage() {
       </div>
 
       <div className="space-y-6">
+        <Link href="/dashboard/admin/print-templates" className="block">
+          <Card className="transition-colors hover:bg-accent">
+            <CardHeader className="flex-row items-center gap-4 space-y-0">
+              <Printer className="h-6 w-6 shrink-0 text-primary" />
+              <div className="flex-1 space-y-1">
+                <CardTitle>Print Templates</CardTitle>
+                <CardDescription>Change the logo, shop details and text on invoices, receipts, slips and labels.</CardDescription>
+              </div>
+              <ChevronRight className="h-5 w-5 shrink-0 text-muted-foreground" />
+            </CardHeader>
+          </Card>
+        </Link>
+
         <Card>
           <CardHeader>
             <CardTitle>Legacy Parts Migration</CardTitle>

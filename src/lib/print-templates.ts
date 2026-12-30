@@ -2,9 +2,19 @@
 import type { InvoiceDetail } from './types';
 import { groupItemsForDisplay } from './sale-lines';
 import { formatMoney } from './utils';
+import { LABEL_SIZES, type PrintSettings } from './print-settings';
 
 const escapeHtml = (text: string) =>
   (text ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+
+const TEXT_ZOOM = { small: 0.9, normal: 1, large: 1.15 };
+
+/** Text typed in the template editor: {shop} becomes the shop name, line breaks are kept. */
+const templateText = (text: string, { shop }: PrintSettings) =>
+  escapeHtml(text.trim().replaceAll('{shop}', shop.name)).replace(/\r?\n/g, '<br>');
+
+const logoImage = ({ shop }: PrintSettings, style: string) =>
+  shop.logo ? `<img src="${escapeHtml(shop.logo)}" alt="" style="${style}">` : '';
 
 // Type for repair job invoice printing
 export interface InvoicePrintData {
@@ -52,8 +62,11 @@ export interface EstimatePrintData {
   estimatedCompletion: string;
 }
 
-// Puppeteer-optimized print template
-export function generatePuppeteerPrintTemplate(data: InvoiceDetail): string {
+/** The sale invoice, full page. */
+export function buildInvoiceHtml(data: InvoiceDetail, settings: PrintSettings): string {
+  const { shop, invoice: template } = settings;
+  const note = templateText(template.note, settings);
+  const shopLines = [shop.tagline, shop.address, shop.phone && `Phone: ${shop.phone}`, shop.email && `Email: ${shop.email}`, shop.website].filter(Boolean);
   const currentDate = new Date().toLocaleDateString();
   // issueDate is yyyy-MM-dd; formatted by hand so the time zone can't shift the day
   const [year, month, day] = (data.issueDate || '').split('-');
@@ -61,7 +74,7 @@ export function generatePuppeteerPrintTemplate(data: InvoiceDetail): string {
   const lines = groupItemsForDisplay(data.items);
   const summaryRow = (label: string, amount: number) => `
                 <tr class="summary">
-                    <td colspan="2" class="center">${label}</td>
+                    <td colspan="2" class="center">${escapeHtml(label)}</td>
                     <td></td>
                     <td></td>
                     <td class="amount">${formatMoney(amount)}</td>
@@ -74,7 +87,7 @@ export function generatePuppeteerPrintTemplate(data: InvoiceDetail): string {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Invoice ${data.invoiceNumber}</title>
+    <title>Invoice ${escapeHtml(data.invoiceNumber)}</title>
     <style>
         * {
             margin: 0;
@@ -95,6 +108,7 @@ export function generatePuppeteerPrintTemplate(data: InvoiceDetail): string {
             margin: 0 auto;
             padding: 20px;
             background: white;
+            zoom: ${TEXT_ZOOM[template.textSize]};
         }
         
         .header {
@@ -103,11 +117,11 @@ export function generatePuppeteerPrintTemplate(data: InvoiceDetail): string {
             align-items: flex-start;
             margin-bottom: 30px;
             padding-bottom: 20px;
-            border-bottom: 2px solid #2563eb;
+            border-bottom: 2px solid ${template.color};
         }
         
         .company-info h1 {
-            color: #2563eb;
+            color: ${template.color};
             font-size: 24px;
             font-weight: bold;
             margin-bottom: 8px;
@@ -140,11 +154,11 @@ export function generatePuppeteerPrintTemplate(data: InvoiceDetail): string {
             background: #f8fafc;
             padding: 15px;
             border-radius: 6px;
-            border-left: 4px solid #2563eb;
+            border-left: 4px solid ${template.color};
         }
         
         .section h3 {
-            color: #2563eb;
+            color: ${template.color};
             font-size: 14px;
             font-weight: 600;
             margin-bottom: 10px;
@@ -197,7 +211,7 @@ export function generatePuppeteerPrintTemplate(data: InvoiceDetail): string {
         }
         
         .payment-info h3 {
-            color: #2563eb;
+            color: ${template.color};
             margin-bottom: 10px;
             font-size: 14px;
         }
@@ -226,30 +240,28 @@ export function generatePuppeteerPrintTemplate(data: InvoiceDetail): string {
     <div class="invoice-container">
         <header class="header">
             <div class="company-info">
-                <h1>CellSmart</h1>
-                <p>Phone Repair & Sales<br>
-                123 Main Street<br>
-                City, State 12345<br>
-                Phone: (555) 123-4567<br>
-                Email: info@cellsmart.com</p>
+                ${logoImage(settings, 'display:block;max-height:70px;max-width:240px;margin-bottom:8px')}
+                <h1>${escapeHtml(shop.name)}</h1>
+                <p>${shopLines.map(text => templateText(text, settings)).join('<br>')}</p>
             </div>
             <div class="invoice-info">
-                <h2>INVOICE</h2>
-                <p><strong>Invoice #:</strong> ${data.invoiceNumber}</p>
+                <h2>${templateText(template.title, settings)}</h2>
+                <p><strong>Invoice #:</strong> ${escapeHtml(data.invoiceNumber)}</p>
                 <p><strong>Date:</strong> ${issueDate}</p>
-                <p><strong>Invoice ID:</strong> ${data.id || 'N/A'}</p>
+                ${template.showInvoiceId ? `<p><strong>Invoice ID:</strong> ${escapeHtml(data.id || 'N/A')}</p>` : ''}
             </div>
         </header>
 
         <div class="invoice-details">
             <div class="section">
                 <h3>Bill To:</h3>
-                <p><strong>${data.customer.name}</strong></p>
-                <p>${data.customer.phone}</p>
-                ${data.customer.email ? `<p>${data.customer.email}</p>` : ''}
-                ${data.customer.address ? `<p>${data.customer.address}</p>` : ''}
+                <p><strong>${escapeHtml(data.customer.name)}</strong></p>
+                <p>${escapeHtml(data.customer.phone)}</p>
+                ${data.customer.email ? `<p>${escapeHtml(data.customer.email)}</p>` : ''}
+                ${data.customer.address ? `<p>${escapeHtml(data.customer.address)}</p>` : ''}
             </div>
             
+            ${template.showSummaryBox ? `
             <div class="section">
                 <h3>Invoice Details:</h3>
                 <p><strong>Total Amount:</strong> ${formatCurrency(data.total)}</p>
@@ -257,7 +269,7 @@ export function generatePuppeteerPrintTemplate(data: InvoiceDetail): string {
                 <p><strong>Tax:</strong> ${formatCurrency(data.tax)}</p>
                 ${data.discount ? `<p><strong>Discount:</strong> ${formatCurrency(data.discount)}</p>` : ''}
                 <p><strong>Status:</strong> ${data.status}</p>
-            </div>
+            </div>` : ''}
         </div>
 
         <table class="items-table">
@@ -288,13 +300,13 @@ export function generatePuppeteerPrintTemplate(data: InvoiceDetail): string {
                 </tr>
                 ${data.discount ? summaryRow('Discount', -data.discount) : ''}
                 ${data.tax ? summaryRow('Tax', data.tax) : ''}
-                ${summaryRow('TOTAL INVOICE', data.total)}
-                ${summaryRow('PAID', data.amountPaid || 0)}
-                ${summaryRow('BALANCE DUE', Math.max(0, data.total - (data.amountPaid || 0)))}
+                ${summaryRow(template.totalLabel, data.total)}
+                ${summaryRow(template.paidLabel, data.amountPaid || 0)}
+                ${summaryRow(template.balanceLabel, Math.max(0, data.total - (data.amountPaid || 0)))}
             </tbody>
         </table>
 
-        ${data.payments && data.payments.length > 0 ? `
+        ${template.showPayments && data.payments && data.payments.length > 0 ? `
         <div class="payment-info">
             <h3>Payment History</h3>
             ${data.payments.map(payment => `
@@ -303,9 +315,11 @@ export function generatePuppeteerPrintTemplate(data: InvoiceDetail): string {
         </div>
         ` : ''}
 
+        ${note ? `<p style="margin-bottom:20px">${note}</p>` : ''}
+
         <footer class="footer">
-            <p>Thank you for choosing CellSmart!</p>
-            <p>This invoice was generated on ${currentDate}</p>
+            <p>${templateText(template.footer, settings)}</p>
+            ${template.showPrintDate ? `<p>This invoice was generated on ${currentDate}</p>` : ''}
         </footer>
     </div>
 </body>
@@ -913,23 +927,20 @@ export function printRepairEstimate(data: EstimatePrintData): void {
 }
 
 // Thermal/compact printer template for repair invoices (58mm/80mm thermal printers)
-export function printRepairInvoiceThermal(data: InvoicePrintData): void {
-  const printWindow = window.open('', '_blank', 'width=400,height=600');
-  if (!printWindow) {
-    console.error('Failed to open print window');
-    return;
-  }
+export function buildRepairReceiptHtml(data: InvoicePrintData, settings: PrintSettings): string {
+  const { shop, receipt: template } = settings;
+  const warranty = templateText(template.warranty, settings);
 
   const currentDate = new Date().toLocaleDateString();
   const currentTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   const formatCurrency = (amount: number) => amount.toFixed(2);
 
-  const htmlContent = `
+  return `
 <!DOCTYPE html>
 <html>
 <head>
     <meta charset="UTF-8">
-    <title>Receipt - ${data.jobId}</title>
+    <title>Receipt - ${escapeHtml(data.jobId)}</title>
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
         body { 
@@ -937,9 +948,10 @@ export function printRepairInvoiceThermal(data: InvoicePrintData): void {
             font-size: 11px; 
             line-height: 1.3; 
             color: #000;
-            width: 300px;
+            width: ${template.paper}mm;
+            max-width: 100%;
             margin: 0 auto;
-            padding: 10px;
+            padding: 2mm;
         }
         .center { text-align: center; }
         .left { text-align: left; }
@@ -964,24 +976,28 @@ export function printRepairInvoiceThermal(data: InvoicePrintData): void {
         .section { margin-bottom: 8px; }
         .header { margin-bottom: 10px; }
         .footer { margin-top: 10px; }
+        .doc { zoom: ${TEXT_ZOOM[template.textSize]}; overflow-wrap: anywhere; }
+        .row span:last-child { text-align: right; }
+        @page { margin: 0; }
         @media print {
-            body { width: 58mm; font-size: 10px; }
+            body { font-size: 10px; }
             .large { font-size: 12px; }
             .medium { font-size: 11px; }
         }
     </style>
 </head>
-<body>
+<body><div class="doc">
     <div class="header center">
-        <div class="large bold">📱 CELLSMART</div>
-        <div class="small">Professional Repair Service</div>
-        <div class="small">Tel: (555) 123-4567</div>
+        ${logoImage(settings, 'max-height:50px;max-width:80%')}
+        <div class="large bold">${escapeHtml(shop.name)}</div>
+        ${[shop.tagline, shop.address, shop.phone && `Tel: ${shop.phone}`, shop.email, shop.website].filter(Boolean)
+          .map(text => `<div class="small">${templateText(text, settings)}</div>`).join('')}
     </div>
 
     <div class="line"></div>
 
     <div class="section center">
-        <div class="medium bold">REPAIR INVOICE</div>
+        <div class="medium bold">${templateText(template.title, settings)}</div>
         <div class="small">${currentDate} ${currentTime}</div>
     </div>
 
@@ -990,11 +1006,11 @@ export function printRepairInvoiceThermal(data: InvoicePrintData): void {
     <div class="section">
         <div class="row">
             <span class="bold">Job #:</span>
-            <span>${data.jobId}</span>
+            <span>${escapeHtml(data.jobId)}</span>
         </div>
         <div class="row">
             <span class="bold">Invoice:</span>
-            <span>${data.invoiceNumber}</span>
+            <span>${escapeHtml(data.invoiceNumber)}</span>
         </div>
     </div>
 
@@ -1002,16 +1018,16 @@ export function printRepairInvoiceThermal(data: InvoicePrintData): void {
 
     <div class="section">
         <div class="bold">CUSTOMER:</div>
-        <div>${data.customerName}</div>
-        <div>${data.customerPhone}</div>
+        <div>${escapeHtml(data.customerName)}</div>
+        <div>${escapeHtml(data.customerPhone)}</div>
     </div>
 
     <div class="line"></div>
 
     <div class="section">
         <div class="bold">DEVICE:</div>
-        <div>${data.deviceInfo}</div>
-        <div class="small">${data.problemDescription}</div>
+        <div>${escapeHtml(data.deviceInfo)}</div>
+        ${template.showProblem ? `<div class="small">${escapeHtml(data.problemDescription)}</div>` : ''}
     </div>
 
     <div class="line"></div>
@@ -1021,7 +1037,7 @@ export function printRepairInvoiceThermal(data: InvoicePrintData): void {
         ${data.usedServices && data.usedServices.length > 0 ? 
           data.usedServices.map(service => `
             <div class="row">
-                <span>${service.quantity}x ${service.serviceName}</span>
+                <span>${service.quantity}x ${escapeHtml(service.serviceName)}</span>
                 <span>$${formatCurrency(service.total)}</span>
             </div>
           `).join('') :
@@ -1032,12 +1048,12 @@ export function printRepairInvoiceThermal(data: InvoicePrintData): void {
         }
     </div>
 
-    ${data.usedParts && data.usedParts.length > 0 ? `
+    ${template.showParts && data.usedParts && data.usedParts.length > 0 ? `
     <div class="section">
         <div class="bold">PARTS:</div>
         ${data.usedParts.map(part => `
             <div class="row">
-                <span>${part.quantity}x ${part.partName}</span>
+                <span>${part.quantity}x ${escapeHtml(part.partName)}</span>
                 <span>$${formatCurrency(part.total)}</span>
             </div>
         `).join('')}
@@ -1053,7 +1069,7 @@ export function printRepairInvoiceThermal(data: InvoicePrintData): void {
             <span>$${formatCurrency(data.laborCost)}</span>
         </div>
         ` : ''}
-        ${data.partsCost > 0 ? `
+        ${template.showParts && data.partsCost > 0 ? `
         <div class="row">
             <span>Parts:</span>
             <span>$${formatCurrency(data.partsCost)}</span>
@@ -1070,7 +1086,7 @@ export function printRepairInvoiceThermal(data: InvoicePrintData): void {
     <div class="section">
         <div class="row">
             <span class="bold">Payment:</span>
-            <span>${data.paymentMethod.toUpperCase()}</span>
+            <span>${escapeHtml(data.paymentMethod.toUpperCase())}</span>
         </div>
         <div class="row">
             <span class="bold">Amount Paid:</span>
@@ -1085,38 +1101,13 @@ export function printRepairInvoiceThermal(data: InvoicePrintData): void {
     <div class="line"></div>
 
     <div class="footer center small">
-        <div>WARRANTY:</div>
-        <div>Parts: 90 Days | Labor: 30 Days</div>
-        <div class="section">Thank you for choosing CellSmart!</div>
-        <div>Please keep this receipt</div>
+        ${warranty ? `<div class="section">${warranty}</div>` : ''}
+        <div>${templateText(template.footer, settings)}</div>
         <div>${currentDate}</div>
     </div>
-</body>
+</div></body>
 </html>
   `;
-
-  // Create a new window for printing
-  printWindow.document.open();
-  printWindow.document.write(htmlContent);
-  printWindow.document.close();
-  printWindow.focus();
-  
-  // Wait for content to load, then print
-  printWindow.onload = () => {
-    printWindow.print();
-    // Keep window open for now - user can close it manually
-  };
-}
-
-function printPage(html: string): boolean {
-  const printWindow = window.open('', '_blank', 'width=400,height=600');
-  if (!printWindow) return false;
-  printWindow.document.open();
-  printWindow.document.write(html);
-  printWindow.document.close();
-  printWindow.focus();
-  printWindow.onload = () => printWindow.print();
-  return true;
 }
 
 export interface RepairSlipData {
@@ -1132,39 +1123,51 @@ export interface RepairSlipData {
   createdAt: string;
 }
 
-/** Check-in slip the customer takes home. Never prints the passcode. False when the pop-up was blocked. */
-export function printRepairSlip(data: RepairSlipData): boolean {
+/** Check-in slip the customer takes home. Never prints the passcode. */
+export function buildRepairSlipHtml(data: RepairSlipData, settings: PrintSettings): string {
+  const { shop, slip: template } = settings;
   const row = (label: string, value: string) => `<div class="row"><span>${label}</span><b>${escapeHtml(value)}</b></div>`;
-  return printPage(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Repair slip ${escapeHtml(data.jobId)}</title><style>
+  const shopInfo = template.showShopInfo ? [shop.address, shop.phone, shop.website].filter(Boolean) : [];
+  return `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Repair slip ${escapeHtml(data.jobId)}</title><style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
-    body { font-family: Arial, sans-serif; font-size: 12px; line-height: 1.45; width: 72mm; max-width: 100%; margin: 0 auto; padding: 3mm; color: #000; }
+    body { font-family: Arial, sans-serif; font-size: 12px; line-height: 1.45; width: ${template.paper === '58' ? 54 : 72}mm; max-width: 100%; margin: 0 auto; padding: 3mm; color: #000; }
+    .doc { zoom: ${TEXT_ZOOM[template.textSize]}; }
     h1 { font-size: 16px; text-align: center; } .job { font-size: 26px; font-weight: bold; text-align: center; }
     .row { display: flex; justify-content: space-between; gap: 8px; } .row b { text-align: right; overflow-wrap: anywhere; }
-    hr { border: 0; border-top: 1px dashed #000; margin: 6px 0; } .center { text-align: center; } .total { font-size: 15px; }
+    hr { border: 0; border-top: 1px dashed #000; margin: 6px 0; } .center { text-align: center; overflow-wrap: anywhere; } .total { font-size: 15px; }
     @page { margin: 0; }
-  </style></head><body>
-    <h1>CellSmart Repair</h1><div class="job">#${escapeHtml(data.jobId)}</div>
+  </style></head><body><div class="doc">
+    ${shop.logo ? `<div class="center">${logoImage(settings, 'max-height:50px;max-width:80%')}</div>` : ''}
+    <h1>${templateText(template.title, settings)}</h1>
+    ${shopInfo.map(text => `<div class="center">${templateText(text, settings)}</div>`).join('')}
+    <div class="job">#${escapeHtml(data.jobId)}</div>
     <div class="center">${new Date(data.createdAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</div><hr>
     ${row('Name', data.customerName)}${data.customerPhone ? row('Phone', data.customerPhone) : ''}<hr>
-    ${row('Device', data.device)}${data.imei ? row('IMEI', data.imei) : ''}${row('Problem', data.problem)}
-    ${data.conditions.length ? row('Condition', data.conditions.join(', ')) : ''}<hr>
-    ${row('Price', `$${data.price.toFixed(2)}`)}${data.deposit > 0 ? row('Deposit paid', `$${data.deposit.toFixed(2)}`) : ''}
-    <div class="total">${row('Due at pickup', `$${(data.price - data.deposit).toFixed(2)}`)}</div><hr>
-    <div class="center">Please bring this slip when you pick up.</div>
-  </body></html>`);
+    ${row('Device', data.device)}${template.showImei && data.imei ? row('IMEI', data.imei) : ''}${row('Problem', data.problem)}
+    ${template.showCondition && data.conditions.length ? row('Condition', data.conditions.join(', ')) : ''}<hr>
+    ${template.showPrice ? `${row('Price', `$${data.price.toFixed(2)}`)}${data.deposit > 0 ? row('Deposit paid', `$${data.deposit.toFixed(2)}`) : ''}
+    <div class="total">${row('Due at pickup', `$${(data.price - data.deposit).toFixed(2)}`)}</div><hr>` : ''}
+    <div class="center">${templateText(template.footer, settings)}</div>
+  </div></body></html>`;
 }
 
-/** Small sticker for the phone itself (2.25 x 1.25 inch label). */
-export function printRepairLabel(data: Pick<RepairSlipData, 'jobId' | 'customerName' | 'customerPhone' | 'device' | 'problem' | 'createdAt'>): boolean {
-  return printPage(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Label ${escapeHtml(data.jobId)}</title><style>
+export type RepairLabelData = Pick<RepairSlipData, 'jobId' | 'customerName' | 'customerPhone' | 'device' | 'problem' | 'createdAt'>;
+
+/** Small sticker for the phone itself. */
+export function buildRepairLabelHtml(data: RepairLabelData, settings: PrintSettings): string {
+  const { shop, label: template } = settings;
+  const { width, height, scale } = LABEL_SIZES[template.size];
+  return `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Label ${escapeHtml(data.jobId)}</title><style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
-    @page { size: 2.25in 1.25in; margin: 0; }
-    body { font-family: Arial, sans-serif; width: 2.25in; height: 1.25in; padding: 0.07in; font-size: 10px; line-height: 1.25; color: #000; overflow: hidden; }
+    @page { size: ${width}in ${height}in; margin: 0; }
+    body { font-family: Arial, sans-serif; width: ${width}in; height: ${height}in; padding: 0.07in; font-size: 10px; line-height: 1.25; color: #000; overflow: hidden; }
+    .doc { zoom: ${scale}; }
     .top { display: flex; justify-content: space-between; align-items: baseline; } .job { font-size: 22px; font-weight: bold; line-height: 1.1; }
-    div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .problem { white-space: normal; max-height: 2.5em; }
-  </style></head><body>
-    <div class="top"><span class="job">#${escapeHtml(data.jobId)}</span><span>${new Date(data.createdAt).toLocaleDateString()}</span></div>
-    <div><b>${escapeHtml(data.customerName)}</b></div><div>${escapeHtml(data.customerPhone)}</div>
-    <div><b>${escapeHtml(data.device)}</b></div><div class="problem">${escapeHtml(data.problem)}</div>
-  </body></html>`);
+    .doc div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .doc .problem { white-space: normal; max-height: 2.5em; }
+  </style></head><body><div class="doc">
+    ${template.showShopName ? `<div>${escapeHtml(shop.name)}</div>` : ''}
+    <div class="top"><span class="job">#${escapeHtml(data.jobId)}</span>${template.showDate ? `<span>${new Date(data.createdAt).toLocaleDateString()}</span>` : ''}</div>
+    <div><b>${escapeHtml(data.customerName)}</b></div>${template.showPhone ? `<div>${escapeHtml(data.customerPhone)}</div>` : ''}
+    <div><b>${escapeHtml(data.device)}</b></div>${template.showProblem ? `<div class="problem">${escapeHtml(data.problem)}</div>` : ''}
+  </div></body></html>`;
 }

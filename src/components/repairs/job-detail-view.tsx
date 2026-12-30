@@ -18,7 +18,8 @@ import { useToast } from '@/hooks/use-toast';
 import { getParts } from '@/lib/actions/parts';
 import { addPartToJob, cancelRepairJob, removePartFromJob, updateRepairJob, updateRepairJobStatus } from '@/lib/actions/repair-jobs';
 import { normalizeImei } from '@/lib/imei';
-import { printRepairInvoiceThermal, printRepairLabel, printRepairSlip } from '@/lib/print-templates';
+import { buildRepairLabelHtml, buildRepairReceiptHtml, buildRepairSlipHtml, type InvoicePrintData } from '@/lib/print-templates';
+import { openPrintWindow } from '@/lib/print-window';
 import { balanceDue, depositTotal, isOpenJob, repairTotals } from '@/lib/repair-totals';
 import type { JobStatus, Part, RepairJob, UsedPart } from '@/lib/types';
 import { cn, formatMoney } from '@/lib/utils';
@@ -188,7 +189,7 @@ export function JobDetailView({ job: savedJob, justCreated, openPayment }: JobDe
     const extra = Math.round((total - partsPrice - laborCost) * 100) / 100;
     const services = job.usedServices.map(s => ({ serviceName: s.serviceName, quantity: s.quantity, price: s.price, total: s.total }));
     if (services.length > 0 && extra !== 0) services.push({ serviceName: extra < 0 ? 'Discount' : 'Repair Service', quantity: 1, price: extra, total: extra });
-    printRepairInvoiceThermal({
+    const receipt: InvoicePrintData = {
       jobId: job.jobId,
       invoiceNumber: job.jobId,
       customerName: job.customerName,
@@ -204,7 +205,8 @@ export function JobDetailView({ job: savedJob, justCreated, openPayment }: JobDe
       createdAt: paid.paidAt || job.createdAt,
       usedParts: job.usedParts.map(p => ({ partName: p.partName, quantity: p.quantity, cost: p.price, total: p.price * p.quantity })),
       usedServices: services,
-    });
+    };
+    printed(openPrintWindow(settings => buildRepairReceiptHtml(receipt, settings)));
   };
 
   const field = (key: 'deviceMake' | 'deviceModel' | 'imei' | 'passcode', label: string) => (
@@ -236,8 +238,8 @@ export function JobDetailView({ job: savedJob, justCreated, openPayment }: JobDe
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {!job.isPaid && <Button variant="outline" onClick={() => printed(printRepairSlip(slip))}><Printer className="mr-2 h-4 w-4" />Slip</Button>}
-          {!job.isPaid && <Button variant="outline" onClick={() => printed(printRepairLabel(slip))}><Tag className="mr-2 h-4 w-4" />Label</Button>}
+          {!job.isPaid && <Button variant="outline" onClick={() => printed(openPrintWindow(settings => buildRepairSlipHtml(slip, settings)))}><Printer className="mr-2 h-4 w-4" />Slip</Button>}
+          {!job.isPaid && <Button variant="outline" onClick={() => printed(openPrintWindow(settings => buildRepairLabelHtml(slip, settings)))}><Tag className="mr-2 h-4 w-4" />Label</Button>}
           {job.isPaid && <Button variant="outline" onClick={() => printReceipt(job)}><Printer className="mr-2 h-4 w-4" />Receipt</Button>}
           {open && <Button onClick={() => setPayOpen(true)} disabled={busy || !!draft}><DollarSign className="mr-1 h-4 w-4" />Take payment</Button>}
           {job.status === 'Cancelled' && (

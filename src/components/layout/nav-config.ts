@@ -24,6 +24,7 @@ import {
   Settings,
   Trash2,
   Bug,
+  Printer,
   Database,
   ShoppingCart,
   type LucideIcon,
@@ -148,7 +149,8 @@ export const navGroups: NavGroup[] = [
       { href: '/dashboard/settings/categories', label: 'Categories', icon: FolderOpen },
       { href: '/dashboard/settings/custom-fields', label: 'Custom Fields', icon: SlidersHorizontal },
       { href: '/dashboard/settings/deleted', label: 'Deleted Items', icon: Trash2 },
-      { href: '/dashboard/admin', label: 'Admin Panel', icon: Settings },
+      { href: '/dashboard/admin', label: 'Admin Panel', icon: Settings, exclude: ['/dashboard/admin/print-templates'] },
+      { href: '/dashboard/admin/print-templates', label: 'Print Templates', icon: Printer },
     ],
   },
   {
