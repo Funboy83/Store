@@ -337,7 +337,7 @@ export function ServiceSelector({ selectedServices, onServicesChange }: ServiceS
                           <TableCell>
                             <Button
                               size="sm"
-                              onClick={() => handleAddService(service)}
+                              onClick={() => { handleAddService(service); setIsPickerOpen(false); }}
                             >
                               <Plus className="h-4 w-4 mr-1" />
                               Add

@@ -99,14 +99,14 @@ export function JobDetailView({ job: savedJob, justCreated, openPayment }: JobDe
     }
     const next = { ...draft, imei: normalizeImei(draft.imei) };
     const newPrice = repairTotals({ ...job, ...next }).totalAmount;
-    if (newPrice !== totalAmount) {
-      const ok = await confirmChange({
-        title: 'Change the price?',
-        description: `Job ${job.jobId} goes from ${formatMoney(totalAmount)} to ${formatMoney(newPrice)}.`,
-        action: 'Change price',
-      });
-      if (!ok) return;
-    }
+    const ok = await confirmChange({
+      title: newPrice !== totalAmount ? 'Change the price?' : 'Save these changes?',
+      description: newPrice !== totalAmount
+        ? `Job ${job.jobId} goes from ${formatMoney(totalAmount)} to ${formatMoney(newPrice)}.`
+        : `This replaces what is saved for job ${job.jobId}.`,
+      action: newPrice !== totalAmount ? 'Change price' : 'Save changes',
+    });
+    if (!ok) return;
     if (await save(() => updateRepairJob(job.id, next), next, 'Job saved')) setDraft(null);
   };
 
@@ -160,7 +160,7 @@ export function JobDetailView({ job: savedJob, justCreated, openPayment }: JobDe
     const ok = await confirmChange({
       title: `Cancel job ${job.jobId}?`,
       description: `${hasParts ? 'The parts on it go back into stock. ' : ''}The job moves to Cancelled and you can reopen it later.`,
-      action: 'Cancel this job',
+      action: 'Yes, cancel the job',
       destructive: true,
     });
     if (!ok) return;
