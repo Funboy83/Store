@@ -51,8 +51,8 @@ export function DeleteDialog({ open, onOpenChange, type, item, onConfirm }: Dele
             )}
             
             <p className="text-sm text-muted-foreground">
-              This action cannot be undone. Any inventory items using this{' '}
-              {isCategory ? 'category' : 'sub-category'} will need to be reassigned manually.
+              You can restore it any time in Settings, Deleted Items. Until then, inventory items using this{' '}
+              {isCategory ? 'category' : 'sub-category'} will have none.
             </p>
           </AlertDialogDescription>
         </AlertDialogHeader>

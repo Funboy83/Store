@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmChange } from '@/components/shared/confirm-change';
 import { useMemo, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { Input } from '@/components/ui/input';
@@ -34,8 +35,13 @@ export function WarrantyTable({ warranties }: { warranties: Warranty[] }) {
       .filter(w => !q || [w.imei, w.productName, w.customerName, w.customerPhone, w.invoiceNumber].join(' ').toLowerCase().includes(q));
   }, [warranties, search, filter]);
 
-  const saveMonths = (w: Warranty) => {
+  const saveMonths = async (w: Warranty) => {
     const months = parseInt(editing?.months || '', 10);
+    if (!(await confirmChange({
+      title: 'Change this warranty?',
+      description: `${w.productName} (${w.imei}) goes from ${w.months} to ${months || 0} months.`,
+      action: 'Change warranty',
+    }))) return;
     startTransition(async () => {
       const result = await updateWarrantyMonths(w.id, w.startDate, months);
       if (result.success) {

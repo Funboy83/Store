@@ -24,6 +24,7 @@ export default function InventoryDebugPage() {
   };
 
   const handleMigrate = async () => {
+    if (!confirm('This copies old phone records into your live store data. Continue?')) return;
     setMigrating(true);
     try {
       const result = await migrateInventoryToNewPath();

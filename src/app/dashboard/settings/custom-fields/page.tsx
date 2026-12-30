@@ -1,5 +1,6 @@
 "use client";
 
+import { confirmChange } from '@/components/shared/confirm-change';
 import { useState, useEffect } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -134,6 +135,12 @@ export default function CustomFieldsPage() {
       options: data.fieldType === "Dropdown" ? data.options : undefined,
     };
 
+    if (!(await confirmChange({
+      title: 'Change this custom field?',
+      description: `${editingTemplate.label} will be replaced with what you entered.`,
+      action: 'Save changes',
+    }))) return;
+
     const result = await updateFieldTemplate(editingTemplate.id, templateData);
     
     if (result.success) {
@@ -155,9 +162,12 @@ export default function CustomFieldsPage() {
   };
 
   const handleDeleteTemplate = async (templateId: string) => {
-    if (!confirm("Are you sure you want to delete this field template?")) {
-      return;
-    }
+    if (!(await confirmChange({
+      title: 'Delete this custom field?',
+      description: 'You can restore it any time in Settings, Deleted Items.',
+      action: 'Delete',
+      destructive: true,
+    }))) return;
 
     const result = await deleteFieldTemplate(templateId);
     

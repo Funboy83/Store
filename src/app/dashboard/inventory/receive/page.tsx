@@ -8,7 +8,8 @@ import { getSuppliers } from '@/lib/actions/suppliers';
 export const dynamic = 'force-dynamic';
 
 export default async function ReceivePhonesPage() {
-  const [catalog, suppliers] = await Promise.all([getCatalog(), getSuppliers()]);
+  const [allModels, suppliers] = await Promise.all([getCatalog(), getSuppliers()]);
+  const catalog = allModels.filter(p => !p.deleted);
   return (
     <div className="flex flex-col gap-4">
       <div className="flex items-center gap-4">

@@ -10,6 +10,7 @@ import { quickActions, normalizePath } from '@/components/layout/nav-config';
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet';
 import { useIsMobile } from '@/hooks/use-mobile';
 import { UnsavedChangesProvider } from '@/components/shared/unsaved-changes';
+import { ConfirmChangeHost } from '@/components/shared/confirm-change';
 import { cn } from '@/lib/utils';
 // import { ProtectedRoute } from '@/components/auth/protected-route'; // Commented out for development
 
@@ -50,6 +51,7 @@ export function DashboardShell({
 
   return (
     <UnsavedChangesProvider>
+    <ConfirmChangeHost />
     <div className="flex h-screen bg-app-bg">
       {/* Desktop sidebar */}
       <MainSidebar isCollapsed={isSidebarCollapsed} className="hidden md:flex" />

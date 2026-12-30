@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmChange } from '@/components/shared/confirm-change';
 import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -227,6 +228,11 @@ export default function RestockPage() {
   };
 
   const receiveOrder = async (order: PurchaseOrder) => {
+    if (!(await confirmChange({
+      title: 'Add this order to stock?',
+      description: `Every part on the order from ${order.supplierName || 'this supplier'} is added to your stock. This can't be undone with one click.`,
+      action: 'Add to stock',
+    }))) return;
     setBusyOrder(order.id);
     try {
       const result = await commitPurchaseOrderToInventory(order.id);
@@ -587,7 +593,7 @@ export default function RestockPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Delete this order?</AlertDialogTitle>
             <AlertDialogDescription>
-              The order from {deletingOrder?.supplierName || 'this supplier'} will be removed. Stock does not change.
+              The order from {deletingOrder?.supplierName || 'this supplier'} will leave this list. Stock does not change. You can restore it any time in Settings, Deleted Items.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

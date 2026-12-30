@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmChange } from '@/components/shared/confirm-change';
 import { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -85,6 +86,12 @@ export default function ServicesPage() {
       return;
     }
 
+    if (editingService && !(await confirmChange({
+      title: 'Change this service?',
+      description: `The saved details of ${editingService.name} will be replaced.`,
+      action: 'Save changes',
+    }))) return;
+
     try {
       if (editingService) {
         const result = await updateService(editingService.id, formData);
@@ -135,9 +142,12 @@ export default function ServicesPage() {
   };
 
   const handleDelete = async (serviceId: string) => {
-    if (!confirm('Are you sure you want to deactivate this service?')) {
-      return;
-    }
+    if (!(await confirmChange({
+      title: 'Deactivate this service?',
+      description: 'It stays saved, and you can turn it on again by editing it.',
+      action: 'Deactivate',
+      destructive: true,
+    }))) return;
 
     try {
       const result = await deleteService(serviceId);
@@ -161,9 +171,11 @@ export default function ServicesPage() {
   };
 
   const handleCreateDefaults = async () => {
-    if (!confirm('This will create standard services. Continue?')) {
-      return;
-    }
+    if (!(await confirmChange({
+      title: 'Add the standard services?',
+      description: 'A set of common repair services will be added to your list.',
+      action: 'Add services',
+    }))) return;
 
     try {
       const result = await createDefaultServices();

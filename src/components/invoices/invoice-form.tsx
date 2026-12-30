@@ -2,6 +2,7 @@
 
 "use client"
 
+import { confirmChange } from '@/components/shared/confirm-change';
 import React, { useState, useMemo, useEffect, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
@@ -356,7 +357,7 @@ export function InvoiceForm({ invoice, inventory, customers: initialCustomers, c
   const { subtotal, taxAmount, discountAmount, total, totalPaid, amountDue } = calculations;
   
   
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!selectedCustomer) {
       toast({ title: 'Error', description: 'Please select a customer.', variant: 'destructive' });
       return;
@@ -365,6 +366,11 @@ export function InvoiceForm({ invoice, inventory, customers: initialCustomers, c
         toast({ title: 'Error', description: 'Please add at least one item.', variant: 'destructive' });
         return;
     }
+    if (isEditMode && !(await confirmChange({
+      title: `Change invoice ${invoiceNumber}?`,
+      description: 'The saved invoice will be replaced. Phones you took off go back to stock, and phones you added are marked sold.',
+      action: 'Save changes',
+    }))) return;
 
     startSavingTransition(async () => {
       const finalCustomerName = isWalkIn && walkInCustomerName.trim() !== ''

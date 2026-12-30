@@ -1,12 +1,12 @@
 'use server';
 
+import { moveToDeleted } from '@/lib/deleted-records';
 import { 
   collection, 
   doc, 
   addDoc, 
   getDocs, 
   updateDoc, 
-  deleteDoc, 
   query, 
   orderBy, 
   serverTimestamp,
@@ -441,10 +441,7 @@ export async function deleteGeneralItem(itemId: string): Promise<{ success: bool
   }
 
   try {
-    const dataDocRef = doc(db, DATA_PATH);
-    const itemRef = doc(dataDocRef, `${GENERAL_ITEMS_COLLECTION}/${itemId}`);
-    
-    await deleteDoc(itemRef);
+    await moveToDeleted('general-inventory', itemId);
 
     revalidatePath('/dashboard/general-inventory');
     revalidatePath('/dashboard/inventory');
