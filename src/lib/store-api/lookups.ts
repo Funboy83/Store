@@ -215,7 +215,7 @@ export const lookups = {
   }),
 
   catalog: lookup('{q?: model, UPC or part number, limit?} phone models that can be received into stock', z.object({ q, limit }).strict(), async input => {
-    const catalog = (await readCatalog()).filter(p => p.active !== false);
+    const catalog = (await readCatalog()).filter(p => p.active !== false && !p.deleted);
     const byCode = input.q ? findCatalogByCode(catalog, input.q) : undefined;
     const rows = byCode ? [byCode] : search(catalog, input.q, p => ({ name: catalogDisplayName(p), extra: [p.upc, p.partNumber] }));
     return page(rows, input.limit, p => ({ id: p.id, name: catalogDisplayName(p), price: money(p.price), cost: p.cost === undefined ? undefined : money(p.cost), warrantyMonths: p.warrantyMonths || undefined }));

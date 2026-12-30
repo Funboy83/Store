@@ -7,12 +7,13 @@ import { columns } from "@/components/inventory/columns"
 import { GroupedStock } from "@/components/inventory/grouped-stock"
 import { cn } from "@/lib/utils"
 
-type StatusView = "available" | "sold" | "both"
+type StatusView = "available" | "sold" | "both" | "deleted"
 
 const OPTIONS: { value: StatusView; label: string }[] = [
   { value: "available", label: "Available" },
   { value: "sold", label: "Sold" },
   { value: "both", label: "Both" },
+  { value: "deleted", label: "Deleted" },
 ]
 
 type Layout = "grouped" | "list"
@@ -25,6 +26,7 @@ const LAYOUTS: { value: Layout; label: string }[] = [
 function inView(p: Product, view: StatusView) {
   if (view === "available") return p.status === "Available"
   if (view === "sold") return p.status === "Sold"
+  if (view === "deleted") return p.status === "Deleted"
   return p.status === "Available" || p.status === "Sold"
 }
 
@@ -35,7 +37,7 @@ function Switch<T extends string>({ label, options, value, onChange }: {
   onChange: (value: T) => void
 }) {
   return (
-    <div role="radiogroup" aria-label={label} className="inline-flex h-10 w-fit items-center rounded-md border bg-card p-1">
+    <div role="radiogroup" aria-label={label} className="inline-flex h-10 w-fit max-w-full overflow-x-auto items-center rounded-md border bg-card p-1">
       {options.map(o => (
         <button
           key={o.value}
@@ -57,7 +59,7 @@ function Switch<T extends string>({ label, options, value, onChange }: {
 }
 
 /**
- * Phones in Stock with an Available / Sold / Both switch. Starts on Available so sold phones stay out of the way,
+ * Phones in Stock with an Available / Sold / Both / Deleted switch. Starts on Available so sold phones stay out of the way,
  * and grouped by model and color so it is easy to see how many of each there are.
  */
 export function PhoneStockView({ products }: { products: Product[] }) {

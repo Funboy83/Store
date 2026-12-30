@@ -1,7 +1,8 @@
 'use server';
 
+import { moveToDeleted } from '@/lib/deleted-records';
 import { db, isConfigured } from '@/lib/firebase';
-import { collection, getDocs, query, orderBy, addDoc, serverTimestamp, doc, updateDoc, deleteDoc } from 'firebase/firestore';
+import { collection, getDocs, query, orderBy, addDoc, serverTimestamp, doc, updateDoc } from 'firebase/firestore';
 import type { Supplier } from '../types';
 import { z } from 'zod';
 import { revalidatePath } from 'next/cache';
@@ -169,10 +170,7 @@ export async function deleteSupplier(supplierId: string): Promise<{ success: boo
   }
 
   try {
-    const dataDocRef = doc(db, DATA_PATH);
-    const supplierDocRef = doc(dataDocRef, SUPPLIERS_COLLECTION, supplierId);
-    
-    await deleteDoc(supplierDocRef);
+    await moveToDeleted('suppliers', supplierId);
     
     revalidatePath('/dashboard/suppliers');
     revalidatePath('/dashboard/parts/new');

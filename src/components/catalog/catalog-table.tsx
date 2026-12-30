@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmChange } from '@/components/shared/confirm-change';
 import { useMemo, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { Input } from '@/components/ui/input';
@@ -8,10 +9,14 @@ import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
 import { Label } from '@/components/ui/label';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { useToast } from '@/hooks/use-toast';
-import { setCatalogProductActive } from '@/lib/actions/catalog';
+import { setCatalogProductActive, setCatalogProductDeleted } from '@/lib/actions/catalog';
 import type { CatalogProduct } from '@/lib/types';
-import { findCatalogByCode } from '@/lib/catalog-utils';
+import { catalogDisplayName, findCatalogByCode } from '@/lib/catalog-utils';
 
 const money = (n?: number) =>
   n === undefined || n === null ? '—' : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n);
@@ -20,6 +25,8 @@ export function CatalogTable({ products }: { products: CatalogProduct[] }) {
   const { toast } = useToast();
   const [search, setSearch] = useState('');
   const [showHidden, setShowHidden] = useState(false);
+  const [showDeleted, setShowDeleted] = useState(false);
+  const [deleting, setDeleting] = useState<CatalogProduct | null>(null);
   const [isPending, startTransition] = useTransition();
 
   const rows = useMemo(() => {
@@ -28,15 +35,33 @@ export function CatalogTable({ products }: { products: CatalogProduct[] }) {
     const scanned = q ? findCatalogByCode(products, search) : undefined;
     if (scanned) return [scanned];
     return products.filter(p =>
-      (showHidden || p.active) &&
+      (showDeleted ? p.deleted : !p.deleted && (showHidden || p.active)) &&
       (!q || [p.brand, p.model, p.storage, p.color, p.carrier, p.upc, p.partNumber].join(' ').toLowerCase().includes(q))
     );
-  }, [products, search, showHidden]);
+  }, [products, search, showHidden, showDeleted]);
+  const deletedCount = products.filter(p => p.deleted).length;
 
-  const toggleActive = (p: CatalogProduct) => {
+  const toggleActive = async (p: CatalogProduct) => {
+    if (p.active && !(await confirmChange({
+      title: `Hide ${catalogDisplayName(p)}?`,
+      description: 'You can no longer pick it when adding phones. Its phones stay in stock. You can show it again any time.',
+      action: 'Hide',
+    }))) return;
     startTransition(async () => {
       const result = await setCatalogProductActive(p.id, !p.active);
       if (!result.success) toast({ title: 'Error', description: result.error, variant: 'destructive' });
+    });
+  };
+
+  const setDeleted = (p: CatalogProduct, deleted: boolean) => {
+    startTransition(async () => {
+      const result = await setCatalogProductDeleted(p.id, deleted);
+      toast(result.success
+        ? {
+            title: deleted ? 'Model deleted' : 'Model restored',
+            description: deleted ? 'You can restore it: turn on Show deleted.' : `${p.model} is back in the catalog.`,
+          }
+        : { title: 'Error', description: result.error, variant: 'destructive' });
     });
   };
 
@@ -47,6 +72,10 @@ export function CatalogTable({ products }: { products: CatalogProduct[] }) {
         <div className="flex items-center gap-2">
           <Switch id="show-hidden" checked={showHidden} onCheckedChange={setShowHidden} />
           <Label htmlFor="show-hidden">Show hidden products</Label>
+        </div>
+        <div className="flex items-center gap-2">
+          <Switch id="show-deleted" checked={showDeleted} onCheckedChange={setShowDeleted} />
+          <Label htmlFor="show-deleted">Show deleted ({deletedCount})</Label>
         </div>
       </div>
       <div className="rounded-md border">
@@ -92,16 +121,42 @@ export function CatalogTable({ products }: { products: CatalogProduct[] }) {
                   <Badge variant={p.inStock ? 'default' : 'secondary'}>{p.inStock || 0}</Badge>
                 </TableCell>
                 <TableCell className="text-right space-x-2 whitespace-nowrap">
-                  <Link href={`/dashboard/catalog/${p.id}/edit`}><Button variant="outline" size="sm">Edit</Button></Link>
-                  <Button variant="ghost" size="sm" disabled={isPending} onClick={() => toggleActive(p)}>
-                    {p.active ? 'Hide' : 'Show'}
-                  </Button>
+                  {p.deleted ? (
+                    <Button variant="outline" size="sm" disabled={isPending} onClick={() => setDeleted(p, false)}>Restore</Button>
+                  ) : (
+                    <>
+                      <Link href={`/dashboard/catalog/${p.id}/edit`}><Button variant="outline" size="sm">Edit</Button></Link>
+                      <Button variant="ghost" size="sm" disabled={isPending} onClick={() => toggleActive(p)}>
+                        {p.active ? 'Hide' : 'Show'}
+                      </Button>
+                      <Button variant="ghost" size="sm" className="text-destructive" disabled={isPending} onClick={() => setDeleting(p)}>
+                        Delete
+                      </Button>
+                    </>
+                  )}
                 </TableCell>
               </TableRow>
             ))}
           </TableBody>
         </Table>
       </div>
+      <AlertDialog open={!!deleting} onOpenChange={open => !open && setDeleting(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete {deleting && catalogDisplayName(deleting)}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {deleting?.inStock
+                ? `Its ${deleting.inStock} ${deleting.inStock === 1 ? 'phone stays' : 'phones stay'} in stock and can still be sold. `
+                : ''}
+              You can restore the model any time with Show deleted.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction onClick={() => deleting && setDeleted(deleting, true)}>Delete</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

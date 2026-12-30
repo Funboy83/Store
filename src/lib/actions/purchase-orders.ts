@@ -1,12 +1,12 @@
 'use server';
 
+import { moveToDeleted } from '@/lib/deleted-records';
 import { 
   collection, 
   doc, 
   addDoc, 
   getDocs, 
   updateDoc, 
-  deleteDoc, 
   query, 
   orderBy, 
   serverTimestamp,
@@ -244,9 +244,7 @@ export async function deletePurchaseOrder(orderId: string): Promise<{ success: b
       return { success: false, error: 'Cannot delete committed purchase orders.' };
     }
 
-    const dataDocRef = doc(db, DATA_PATH);
-    const orderRef = doc(dataDocRef, PURCHASE_ORDERS_COLLECTION, orderId);
-    await deleteDoc(orderRef);
+    await moveToDeleted('purchase-orders', orderId, `Order from ${orderResult.order.supplierName || 'supplier'}`);
 
     revalidatePath('/dashboard/restock');
     revalidatePath('/dashboard/purchase-orders');

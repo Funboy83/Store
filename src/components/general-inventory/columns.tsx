@@ -70,10 +70,9 @@ function DeleteButton({ item }: { item: GeneralItem }) {
       </AlertDialogTrigger>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Are you sure?</AlertDialogTitle>
+          <AlertDialogTitle>Delete this item?</AlertDialogTitle>
           <AlertDialogDescription>
-            This action cannot be undone. This will permanently delete the item
-            &quot;{item.name}&quot; and all its history from your inventory.
+            &quot;{item.name}&quot; will leave your inventory list. You can restore it any time in Settings, Deleted Items.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

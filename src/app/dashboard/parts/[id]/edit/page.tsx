@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmChange } from '@/components/shared/confirm-change';
 import { UnsavedForm } from '@/components/shared/unsaved-changes';
 import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
@@ -92,6 +93,12 @@ export default function EditPartPage({ params }: EditPartPageProps) {
       });
       return;
     }
+
+    if (!(await confirmChange({
+      title: 'Change this part?',
+      description: `The saved details of ${part.name} will be replaced.`,
+      action: 'Save changes',
+    }))) return;
 
     setLoading(true);
     

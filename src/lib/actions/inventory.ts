@@ -4,7 +4,7 @@
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { db, isConfigured } from '@/lib/firebase';
-import { collection, getDocs, addDoc, doc, updateDoc, deleteDoc, writeBatch, serverTimestamp, query, where, getDoc, limit } from 'firebase/firestore';
+import { collection, getDocs, addDoc, doc, updateDoc, deleteField, runTransaction, serverTimestamp, query, where, getDoc } from 'firebase/firestore';
 import type { Product } from '@/lib/types';
 import { MOCK_PRODUCTS } from '../mock-data';
 import { normalizeImei, IMEI_OR_SERIAL_PATTERN } from '../imei';
@@ -132,24 +132,67 @@ export async function updateProduct(id: string, data: Partial<Product>) {
     }
 }
 
-export async function deleteProduct(product: Product) {
-    if (!isConfigured) {
-        console.log("Firebase not configured, cannot delete.");
-        return { success: false, error: 'Firebase not configured.' };
-    }
+/**
+ * Deleting only tags the phone as Deleted, so it can be restored.
+ * The status it had is kept, so a sold phone comes back as sold.
+ */
+export async function deleteProduct(product: Pick<Product, 'id'>): Promise<{ success: boolean; error?: string }> {
+    if (!isConfigured) return { success: false, error: 'Firebase not configured.' };
     try {
-        const dataDocRef = doc(db, DATA_PATH);
-        const productRef = doc(dataDocRef, `${INVENTORY_COLLECTION}/${product.id}`);
-        
-        await updateDoc(productRef, {
-            status: 'Deleted',
-            updatedAt: serverTimestamp()
+        const productRef = doc(doc(db, DATA_PATH), `${INVENTORY_COLLECTION}/${product.id}`);
+        await runTransaction(db, async transaction => {
+            const snap = await transaction.get(productRef);
+            if (!snap.exists()) throw new Error('Phone not found.');
+            const status = snap.data().status;
+            if (status === 'Deleted') return;
+            transaction.update(productRef, {
+                status: 'Deleted',
+                statusBeforeDelete: status === 'Sold' ? 'Sold' : 'Available',
+                updatedAt: serverTimestamp()
+            });
         });
-
         revalidatePath('/dashboard/inventory');
+        revalidatePath('/dashboard/catalog');
         return { success: true };
     } catch (error) {
         console.error('Error deleting product:', error);
         return { success: false, error: 'Failed to delete product.' };
+    }
+}
+
+/** Phones deleted before statusBeforeDelete was saved: the last sale record tells if they were sold. */
+async function statusFromHistory(id: string): Promise<'Available' | 'Sold'> {
+    const historyRef = collection(doc(db, DATA_PATH), INVENTORY_HISTORY_COLLECTION);
+    const snap = await getDocs(query(historyRef, where('id', '==', id)));
+    const time = (d: any) => d.movedAt?.toMillis?.() ?? (Date.parse(d.movedAt) || 0);
+    const last = snap.docs.map(d => d.data()).sort((a, b) => time(b) - time(a))[0];
+    return last?.status === 'Sold' ? 'Sold' : 'Available';
+}
+
+/** Puts a deleted phone back the way it was: available or sold. */
+export async function restoreProduct(id: string): Promise<{ success: boolean; status?: 'Available' | 'Sold'; error?: string }> {
+    if (!isConfigured) return { success: false, error: 'Firebase not configured.' };
+    try {
+        const productRef = doc(doc(db, DATA_PATH), `${INVENTORY_COLLECTION}/${id}`);
+        const snap = await getDoc(productRef);
+        if (!snap.exists()) return { success: false, error: 'Phone not found.' };
+        const phone = snap.data();
+        if (phone.status !== 'Deleted') return { success: false, error: 'This phone is not deleted. Refresh the page.' };
+
+        const status: 'Available' | 'Sold' = phone.statusBeforeDelete ?? await statusFromHistory(id);
+        if (status === 'Available' && await checkImeiExists(phone.imei)) {
+            return { success: false, error: `${phone.imei} was added to stock again, so this old record can't be restored.` };
+        }
+        await runTransaction(db, async transaction => {
+            const current = await transaction.get(productRef);
+            if (current.data()?.status !== 'Deleted') throw new Error('Phone is no longer deleted.');
+            transaction.update(productRef, { status, statusBeforeDelete: deleteField(), updatedAt: serverTimestamp() });
+        });
+        revalidatePath('/dashboard/inventory');
+        revalidatePath('/dashboard/catalog');
+        return { success: true, status };
+    } catch (error) {
+        console.error('Error restoring product:', error);
+        return { success: false, error: 'Failed to restore phone.' };
     }
 }

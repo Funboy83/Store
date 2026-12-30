@@ -181,7 +181,7 @@ export const changes = {
       if (inStock.length) throw new ApiError(`Already in stock: ${inStock.map(p => p.imei).join(', ')}`);
       const lines = input.lines.map(line => {
         const product = catalog.find(p => p.id === line.catalogId);
-        if (!product) throw new ApiError(`No catalog model with id ${line.catalogId}.`);
+        if (!product || product.deleted) throw new ApiError(`No catalog model with id ${line.catalogId}.`);
         return { ...line, imeis: line.imeis.map(normalizeImei), price: line.price ?? money(product.price), name: catalogDisplayName(product) };
       });
       const receiptDate = input.date || todayIso();
