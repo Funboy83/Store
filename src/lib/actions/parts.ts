@@ -1,12 +1,12 @@
 'use server';
 
+import { moveToDeleted } from '@/lib/deleted-records';
 import { 
   collection, 
   doc, 
   addDoc, 
   getDocs, 
   updateDoc, 
-  deleteDoc, 
   query, 
   orderBy, 
   serverTimestamp,
@@ -466,10 +466,7 @@ export async function deletePart(partId: string): Promise<{ success: boolean; er
   }
 
   try {
-    const dataDocRef = doc(db, DATA_PATH);
-    const partRef = doc(dataDocRef, `${PARTS_COLLECTION}/${partId}`);
-    
-    await deleteDoc(partRef);
+    await moveToDeleted('parts', partId);
 
     revalidatePath('/dashboard/parts');
     revalidatePath('/dashboard/inventory');

@@ -1,6 +1,7 @@
 
 "use client"
 
+import * as React from "react"
 import { ColumnDef } from "@tanstack/react-table"
 import { MoreHorizontal } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
@@ -27,8 +28,24 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Product } from "@/lib/types"
-import { deleteProduct } from "@/lib/actions/inventory"
+import { deleteProduct, restoreProduct } from "@/lib/actions/inventory"
 import { useToast } from "@/hooks/use-toast"
+
+function RestoreButton({ product }: { product: Product }) {
+  const { toast } = useToast()
+  const [restoring, setRestoring] = React.useState(false)
+
+  const handleRestore = async () => {
+    setRestoring(true)
+    const result = await restoreProduct(product.id)
+    setRestoring(false)
+    toast(result.success
+      ? { title: "Phone restored", description: `${product.imei} is ${result.status === "Sold" ? "sold" : "available"} again.` }
+      : { title: "Not restored", description: result.error, variant: "destructive" })
+  }
+
+  return <Button variant="outline" size="sm" disabled={restoring} onClick={handleRestore}>Restore</Button>
+}
 
 export const columns: ColumnDef<Product>[] = [
   {
@@ -167,6 +184,7 @@ export const columns: ColumnDef<Product>[] = [
     header: "Status",
     cell: ({ row }) => {
       const status = row.getValue("status") as string;
+      if (status === "Deleted") return <RestoreButton product={row.original} />
       return <Badge variant={status === 'Available' ? 'success' : 'secondary'}>{status}</Badge>
     }
   },
@@ -180,8 +198,8 @@ export const columns: ColumnDef<Product>[] = [
         const result = await deleteProduct(product);
         if (result.success) {
             toast({
-                title: "Product Deleted",
-                description: "The product has been moved to the inventory history.",
+                title: "Phone deleted",
+                description: "You can restore it from the Deleted list.",
             });
         } else {
             toast({
@@ -191,6 +209,8 @@ export const columns: ColumnDef<Product>[] = [
             });
         }
       }
+
+      if (product.status === "Deleted") return null // Restore is in the Status column
 
       return (
         <AlertDialog>
@@ -211,22 +231,22 @@ export const columns: ColumnDef<Product>[] = [
               <DropdownMenuSeparator />
               <AlertDialogTrigger asChild>
                 <DropdownMenuItem className="text-destructive">
-                  Delete Product
+                  Delete phone
                 </DropdownMenuItem>
               </AlertDialogTrigger>
             </DropdownMenuContent>
           </DropdownMenu>
           <AlertDialogContent>
             <AlertDialogHeader>
-              <AlertDialogTitle>Are you absolutely sure?</AlertDialogTitle>
+              <AlertDialogTitle>Delete {product.model} {product.imei}?</AlertDialogTitle>
               <AlertDialogDescription>
-                This action cannot be undone. This will permanently delete the product
-                and move it to the inventory history.
+                {product.status === "Sold" && "This phone was sold. It will leave your Sold list, but its invoice stays the same. "}
+                You can restore it any time from the Deleted list.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction onClick={handleDelete}>Continue</AlertDialogAction>
+              <AlertDialogAction onClick={handleDelete}>Delete</AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>

@@ -1,6 +1,7 @@
 'use client';
 
-import { useActionState, useEffect } from 'react';
+import { confirmChange } from '@/components/shared/confirm-change';
+import { useActionState, useEffect, useRef } from 'react';
 import { useFormStatus } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import { useConfirmLeave } from '@/components/shared/unsaved-changes';
@@ -64,8 +65,25 @@ export function CatalogForm({ product, initialUpc, initialModel, initialPartNumb
 
   const e = state.errors || {};
 
+  const confirmed = useRef(false);
+  const askFirst = async (event: React.FormEvent<HTMLFormElement>) => {
+    if (!isEdit || confirmed.current) {
+      confirmed.current = false;
+      return;
+    }
+    event.preventDefault();
+    const form = event.currentTarget;
+    if (!(await confirmChange({
+      title: 'Change this model?',
+      description: 'The saved catalog details will be replaced. Phones already in stock keep the name and price they have now.',
+      action: 'Save changes',
+    }))) return;
+    confirmed.current = true;
+    form.requestSubmit();
+  };
+
   return (
-    <form action={dispatch}>
+    <form action={dispatch} onSubmit={askFirst}>
       <Card>
         <CardHeader>
           <CardTitle>{isEdit ? 'Edit catalog product' : 'New catalog product'}</CardTitle>

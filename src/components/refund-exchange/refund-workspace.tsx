@@ -1,6 +1,7 @@
 
 'use client';
 
+import { confirmChange } from '@/components/shared/confirm-change';
 import { useState, useMemo, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { Card, CardContent, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
@@ -106,12 +107,17 @@ export function RefundWorkspace({ originalInvoice, customer, inventory, returned
     }));
   };
 
-  const handleFinalize = () => {
+  const handleFinalize = async () => {
     if (returnedItems.length === 0) {
       toast({ title: "No items returned", description: "Please select at least one item to return.", variant: "destructive" });
       return;
     }
-    
+    if (!(await confirmChange({
+      title: 'Finish this refund / exchange?',
+      description: `${returnedItems.length} item(s) go back to stock${exchangeItems.length ? ` and ${exchangeItems.length} item(s) are given out` : ''}. Invoice ${originalInvoice.invoiceNumber} will be updated.`,
+      action: 'Finish',
+    }))) return;
+
     startSavingTransition(async () => {
       const result = await processRefundExchange({
         originalInvoice,

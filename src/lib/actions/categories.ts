@@ -1,5 +1,6 @@
 'use server';
 
+import { moveToDeleted } from '@/lib/deleted-records';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { db, isConfigured } from '@/lib/firebase';
@@ -10,7 +11,6 @@ import {
   orderBy, 
   addDoc, 
   updateDoc,
-  deleteDoc,
   doc, 
   getDoc,
   serverTimestamp,
@@ -236,8 +236,7 @@ export async function deleteCategory(id: string): Promise<{ success: boolean; er
       };
     }
 
-    const categoryRef = doc(getDataDocRef(), CATEGORIES_COLLECTION, id);
-    await deleteDoc(categoryRef);
+    await moveToDeleted('categories', id);
     
     revalidatePath('/dashboard/settings/categories');
     return { success: true };
@@ -349,8 +348,7 @@ export async function deleteSubCategory(id: string): Promise<{ success: boolean;
   }
 
   try {
-    const subCategoryRef = doc(getDataDocRef(), SUBCATEGORIES_COLLECTION, id);
-    await deleteDoc(subCategoryRef);
+    await moveToDeleted('subcategories', id);
     
     revalidatePath('/dashboard/settings/categories');
     return { success: true };

@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmChange } from '@/components/shared/confirm-change';
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Loader2 } from 'lucide-react';
@@ -59,6 +60,11 @@ function EditContactForm({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    if (!(await confirmChange({
+      title: `Change this ${noun}?`,
+      description: `The saved details of ${initial.name || `this ${noun}`} will be replaced.`,
+      action: 'Save changes',
+    }))) return;
     setSaving(true);
     try {
       const trimmed = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, value.trim()]));

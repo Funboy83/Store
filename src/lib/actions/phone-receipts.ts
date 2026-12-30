@@ -167,6 +167,9 @@ export async function createPhoneReceipt(
     const catalog = new Map<string, CatalogProduct>();
     for (const snap of catalogSnaps) {
       if (!snap.exists()) return { success: false, error: 'A product on this receipt is no longer in the catalog.' };
+      if (snap.data().deleted) {
+        return { success: false, error: `${catalogDisplayName(snap.data() as CatalogProduct)} was deleted from the catalog. Restore it first.` };
+      }
       catalog.set(snap.id, { id: snap.id, ...snap.data() } as CatalogProduct);
     }
 

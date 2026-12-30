@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmChange } from '@/components/shared/confirm-change';
 import { useState, useEffect } from 'react';
 import { Plus, Edit2, Trash2, FolderOpen, Folder, ChevronDown, ChevronRight } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -94,6 +95,11 @@ export default function CategoriesPage() {
   };
 
   const handleUpdateCategory = async (id: string, name: string, description?: string) => {
+    if (!(await confirmChange({
+      title: 'Change this category?',
+      description: `The saved name and description will be replaced with "${name}".`,
+      action: 'Save changes',
+    }))) return;
     const result = await updateCategory(id, { name, description });
     if (result.success) {
       toast({
@@ -148,6 +154,11 @@ export default function CategoriesPage() {
   };
 
   const handleUpdateSubCategory = async (id: string, categoryId: string, name: string, description?: string) => {
+    if (!(await confirmChange({
+      title: 'Change this sub-category?',
+      description: `The saved name and description will be replaced with "${name}".`,
+      action: 'Save changes',
+    }))) return;
     const result = await updateSubCategory(id, { categoryId, name, description });
     if (result.success) {
       toast({

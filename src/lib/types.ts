@@ -27,6 +27,7 @@ export type Product = {
   date: string;
   condition: string;
   status: 'Available' | 'Sold' | 'Deleted';
+  statusBeforeDelete?: 'Available' | 'Sold'; // what Restore puts back
   customFields?: Record<string, string>; // Flexible key-value pairs for unique attributes
   // Set when the phone came in on a purchase receipt
   catalogId?: string;
@@ -53,7 +54,8 @@ export type CatalogProduct = {
   cost?: number; // default purchase cost
   warrantyMonths?: number;
   notes?: string;
-  active: boolean;
+  active: boolean; // false when hidden or deleted
+  deleted?: boolean; // only tagged as deleted, so it can be restored
   inStock?: number; // computed: units with status Available
   createdAt: string;
   updatedAt: string;

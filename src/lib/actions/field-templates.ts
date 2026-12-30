@@ -1,12 +1,12 @@
 'use server';
 
+import { moveToDeleted } from '@/lib/deleted-records';
 import { 
   collection, 
   doc, 
   addDoc, 
   getDocs, 
   updateDoc, 
-  deleteDoc, 
   query, 
   orderBy, 
   serverTimestamp,
@@ -186,10 +186,7 @@ export async function deleteFieldTemplate(id: string): Promise<{ success: boolea
   }
 
   try {
-    const dataDocRef = doc(db, DATA_PATH);
-    const templateDocRef = doc(dataDocRef, `${FIELD_TEMPLATES_COLLECTION}/${id}`);
-    
-    await deleteDoc(templateDocRef);
+    await moveToDeleted('fieldTemplates', id);
 
     revalidatePath('/dashboard/settings/custom-fields');
 

@@ -66,7 +66,7 @@ async function findCodeClashes(
       const o = other.data();
       errors[field] = [`${label} ${value} is already used by ${catalogDisplayName({
         brand: o.brand || '', model: o.model || '', storage: o.storage || '', color: o.color || '', carrier: o.carrier || '',
-      })}.`];
+      })}${o.deleted ? ', which is deleted. Restore it in the Phone Catalog with Show deleted' : ''}.`];
     }
   }
   return Object.keys(errors).length ? errors : undefined;
@@ -101,7 +101,8 @@ export async function getCatalog(): Promise<CatalogProduct[]> {
           cost: data.cost ?? undefined,
           warrantyMonths: data.warrantyMonths ?? undefined,
           notes: data.notes || '',
-          active: data.active !== false,
+          active: data.active !== false && data.deleted !== true,
+          deleted: data.deleted === true,
           inStock: inStock.get(d.id) || 0,
           createdAt: data.createdAt?.toDate?.()?.toISOString() || new Date().toISOString(),
           updatedAt: data.updatedAt?.toDate?.()?.toISOString() || new Date().toISOString(),
@@ -125,13 +126,15 @@ export async function addCatalogProduct(_prev: CatalogFormState, formData: FormD
     const catalogRef = collection(dataDocRef, CATALOG_COLLECTION);
     // Don't allow the same brand/model/storage/color/carrier twice
     const existing = await getDocs(query(catalogRef, where('model', '==', data.model)));
-    const duplicate = existing.docs.some(d => {
+    const duplicate = existing.docs.find(d => {
       const e = d.data();
       return [e.brand, e.storage, e.color, e.carrier || ''].join('|').toLowerCase() ===
         [data.brand, data.storage, data.color, data.carrier].join('|').toLowerCase();
     });
     if (duplicate) {
-      return { errors: { _form: ['This product (same brand, model, storage, color and carrier) is already in the catalog.'] } };
+      return { errors: { _form: [duplicate.data().deleted
+        ? 'This product was deleted before. Restore it in the Phone Catalog with Show deleted.'
+        : 'This product (same brand, model, storage, color and carrier) is already in the catalog.'] } };
     }
     const clashes = await findCodeClashes(catalogRef, data);
     if (clashes) return { errors: clashes };
@@ -180,5 +183,23 @@ export async function setCatalogProductActive(id: string, active: boolean): Prom
   } catch (error) {
     console.error('Error updating catalog product:', error);
     return { success: false, error: 'Failed to update product.' };
+  }
+}
+
+/**
+ * Deleting only tags the model, so nothing is lost and it can be restored.
+ * Its phones stay in stock and can still be sold.
+ */
+export async function setCatalogProductDeleted(id: string, deleted: boolean): Promise<{ success: boolean; error?: string }> {
+  if (!isConfigured) return { success: false, error: 'Firebase is not configured.' };
+  try {
+    const ref = doc(doc(db, DATA_PATH), `${CATALOG_COLLECTION}/${id}`);
+    await updateDoc(ref, { deleted, deletedAt: deleted ? serverTimestamp() : null, updatedAt: serverTimestamp() });
+    revalidatePath('/dashboard/catalog');
+    revalidatePath('/dashboard/inventory/receive');
+    return { success: true };
+  } catch (error) {
+    console.error('Error deleting or restoring catalog product:', error);
+    return { success: false, error: deleted ? 'Failed to delete model.' : 'Failed to restore model.' };
   }
 }

@@ -1,7 +1,7 @@
 
 import Link from "next/link";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Settings, Database, FolderOpen } from "lucide-react";
+import { Database, FolderOpen, Trash2 } from "lucide-react";
 
 const settingsCategories = [
   {
@@ -15,6 +15,12 @@ const settingsCategories = [
     description: "Manage pre-defined custom fields for products",
     href: "/dashboard/settings/custom-fields",
     icon: Database,
+  },
+  {
+    title: "Deleted Items",
+    description: "Bring back something you deleted",
+    href: "/dashboard/settings/deleted",
+    icon: Trash2,
   },
 ];
 
