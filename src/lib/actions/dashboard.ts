@@ -39,11 +39,11 @@ function inLastMonth(date: Date, now = new Date()): boolean {
   return date >= new Date(now.getFullYear(), now.getMonth() - 1, 1) && date < new Date(now.getFullYear(), now.getMonth(), 1);
 }
 
-/** Cash and card refunds with their dates, to take off revenue. Store credit stays in the store. */
+/** Cash and card refunds with their dates, to take off revenue. Store credit stays in the store. Repair deposits given back were never counted as revenue. */
 function moneyRefunds(payments: QuerySnapshot): { date: Date; amount: number }[] {
   return payments.docs
     .map(d => d.data())
-    .filter(p => p.type === 'refund' && !p.tenderDetails?.some((t: { method: string }) => t.method === 'StoreCredit'))
+    .filter(p => p.type === 'refund' && !p.repairDeposit && !p.tenderDetails?.some((t: { method: string }) => t.method === 'StoreCredit'))
     .map(p => ({ date: p.paymentDate?.toDate?.() ?? new Date(), amount: Math.abs(Number(p.amountPaid) || 0) }));
 }
 

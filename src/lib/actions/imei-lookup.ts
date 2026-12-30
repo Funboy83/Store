@@ -117,7 +117,7 @@ export async function lookupImei(raw: string): Promise<ImeiLookupResult | null> 
       at: toIso(j.createdAt),
       title: `Repair job ${j.jobId || ''} (${j.status || 'open'})`.replace('  ', ' '),
       detail: [j.customerName, j.problemDescription].filter(Boolean).join(' · '),
-      amount: j.actualCost ?? j.estimatedCost,
+      amount: j.totalAmount ?? j.estimatedCost,
       href: `/dashboard/jobs/${d.id}`,
     });
   });

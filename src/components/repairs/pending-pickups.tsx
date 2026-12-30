@@ -4,7 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { RepairJob } from '@/lib/types';
-import { repairTotals } from '@/lib/repair-totals';
+import { balanceDue } from '@/lib/repair-totals';
 import { formatDistanceToNow } from 'date-fns';
 import { Phone, FileText, CheckCircle } from 'lucide-react';
 import Link from 'next/link';
@@ -63,7 +63,7 @@ export function PendingPickups({ jobs }: PendingPickupsProps) {
                 
                 <div className="flex flex-col items-end space-y-2">
                   <div className="text-lg font-bold text-green-800">
-                    ${(job.totalAmount ?? repairTotals(job).totalAmount).toFixed(2)}
+                    ${balanceDue(job).toFixed(2)}
                   </div>
                   
                   <div className="flex space-x-1">
@@ -75,9 +75,9 @@ export function PendingPickups({ jobs }: PendingPickupsProps) {
                     </Button>
                     
                     <Button variant="outline" size="sm" className="text-green-700 border-green-300" asChild>
-                      <Link href={`/dashboard/jobs/${job.id}`}>
+                      <Link href={`/dashboard/jobs/${job.id}?pay=1`}>
                         <FileText className="h-3 w-3 mr-1" />
-                        Invoice
+                        Take payment
                       </Link>
                     </Button>
                   </div>

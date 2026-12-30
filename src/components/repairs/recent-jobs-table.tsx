@@ -44,6 +44,8 @@ const getStatusIcon = (status: RepairJob['status']) => {
       return '📦';
     case 'Paid':
       return '💰';
+    case 'Cancelled':
+      return '🚫';
     default:
       return '❓';
   }

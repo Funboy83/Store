@@ -1107,3 +1107,64 @@ export function printRepairInvoiceThermal(data: InvoicePrintData): void {
     // Keep window open for now - user can close it manually
   };
 }
+
+function printPage(html: string): boolean {
+  const printWindow = window.open('', '_blank', 'width=400,height=600');
+  if (!printWindow) return false;
+  printWindow.document.open();
+  printWindow.document.write(html);
+  printWindow.document.close();
+  printWindow.focus();
+  printWindow.onload = () => printWindow.print();
+  return true;
+}
+
+export interface RepairSlipData {
+  jobId: string;
+  customerName: string;
+  customerPhone: string;
+  device: string;
+  imei?: string;
+  problem: string;
+  conditions: string[];
+  price: number;
+  deposit: number;
+  createdAt: string;
+}
+
+/** Check-in slip the customer takes home. Never prints the passcode. False when the pop-up was blocked. */
+export function printRepairSlip(data: RepairSlipData): boolean {
+  const row = (label: string, value: string) => `<div class="row"><span>${label}</span><b>${escapeHtml(value)}</b></div>`;
+  return printPage(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Repair slip ${escapeHtml(data.jobId)}</title><style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: Arial, sans-serif; font-size: 12px; line-height: 1.45; width: 72mm; max-width: 100%; margin: 0 auto; padding: 3mm; color: #000; }
+    h1 { font-size: 16px; text-align: center; } .job { font-size: 26px; font-weight: bold; text-align: center; }
+    .row { display: flex; justify-content: space-between; gap: 8px; } .row b { text-align: right; overflow-wrap: anywhere; }
+    hr { border: 0; border-top: 1px dashed #000; margin: 6px 0; } .center { text-align: center; } .total { font-size: 15px; }
+    @page { margin: 0; }
+  </style></head><body>
+    <h1>CellSmart Repair</h1><div class="job">#${escapeHtml(data.jobId)}</div>
+    <div class="center">${new Date(data.createdAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</div><hr>
+    ${row('Name', data.customerName)}${data.customerPhone ? row('Phone', data.customerPhone) : ''}<hr>
+    ${row('Device', data.device)}${data.imei ? row('IMEI', data.imei) : ''}${row('Problem', data.problem)}
+    ${data.conditions.length ? row('Condition', data.conditions.join(', ')) : ''}<hr>
+    ${row('Price', `$${data.price.toFixed(2)}`)}${data.deposit > 0 ? row('Deposit paid', `$${data.deposit.toFixed(2)}`) : ''}
+    <div class="total">${row('Due at pickup', `$${(data.price - data.deposit).toFixed(2)}`)}</div><hr>
+    <div class="center">Please bring this slip when you pick up.</div>
+  </body></html>`);
+}
+
+/** Small sticker for the phone itself (2.25 x 1.25 inch label). */
+export function printRepairLabel(data: Pick<RepairSlipData, 'jobId' | 'customerName' | 'customerPhone' | 'device' | 'problem' | 'createdAt'>): boolean {
+  return printPage(`<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Label ${escapeHtml(data.jobId)}</title><style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    @page { size: 2.25in 1.25in; margin: 0; }
+    body { font-family: Arial, sans-serif; width: 2.25in; height: 1.25in; padding: 0.07in; font-size: 10px; line-height: 1.25; color: #000; overflow: hidden; }
+    .top { display: flex; justify-content: space-between; align-items: baseline; } .job { font-size: 22px; font-weight: bold; line-height: 1.1; }
+    div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .problem { white-space: normal; max-height: 2.5em; }
+  </style></head><body>
+    <div class="top"><span class="job">#${escapeHtml(data.jobId)}</span><span>${new Date(data.createdAt).toLocaleDateString()}</span></div>
+    <div><b>${escapeHtml(data.customerName)}</b></div><div>${escapeHtml(data.customerPhone)}</div>
+    <div><b>${escapeHtml(data.device)}</b></div><div class="problem">${escapeHtml(data.problem)}</div>
+  </body></html>`);
+}
