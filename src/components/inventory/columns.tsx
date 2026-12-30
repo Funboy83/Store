@@ -87,6 +87,10 @@ export const columns: ColumnDef<Product>[] = [
     }
   },
   {
+    accessorKey: "color",
+    header: "Color",
+  },
+  {
     accessorKey: "storage",
     header: "Storage",
   },
