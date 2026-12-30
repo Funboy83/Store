@@ -1,717 +1,426 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { formatDistanceToNow } from 'date-fns';
+import { Ban, CheckCircle2, DollarSign, Edit, Eye, EyeOff, MessageSquare, Phone, Plus, Printer, RotateCcw, Save, Tag, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { RepairJob, JobStatus, Service, UsedService, Part, UsedPart } from '@/lib/types';
-import { formatDistanceToNow } from 'date-fns';
-import { 
-  Phone, 
-  Mail, 
-  Calendar, 
-  DollarSign, 
-  Edit, 
-  Save, 
-  X,
-  FileText,
-  Plus,
-  Trash2,
-  Wrench,
-  Printer
-} from 'lucide-react';
-
-import { ServiceSelector } from './service-selector';
+import { MoneyInput } from '@/components/invoices/money-input';
 import { PartPickerModal } from '@/components/parts/part-picker-modal';
-import { GenerateInvoiceDialog } from './generate-invoice';
-import { getParts } from '@/lib/actions/parts';
-import { addPartToJob, removePartFromJob } from '@/lib/actions/repair-jobs';
-import { repairTotals } from '@/lib/repair-totals';
+import { confirmChange } from '@/components/shared/confirm-change';
+import { useUnsavedChanges } from '@/components/shared/unsaved-changes';
 import { useToast } from '@/hooks/use-toast';
-import { printRepairInvoiceThermal, InvoicePrintData } from '@/lib/print-templates';
+import { getParts } from '@/lib/actions/parts';
+import { addPartToJob, cancelRepairJob, removePartFromJob, updateRepairJob, updateRepairJobStatus } from '@/lib/actions/repair-jobs';
+import { normalizeImei } from '@/lib/imei';
+import { printRepairInvoiceThermal, printRepairLabel, printRepairSlip } from '@/lib/print-templates';
+import { balanceDue, depositTotal, isOpenJob, repairTotals } from '@/lib/repair-totals';
+import type { JobStatus, Part, RepairJob, UsedPart } from '@/lib/types';
+import { cn, formatMoney } from '@/lib/utils';
+import { DepositDialog } from './deposit-dialog';
+import { deviceName, PAYMENT_METHODS, statusVariant, WORK_STATUSES } from './job-status';
+import { ReadyTextDialog } from './ready-text-dialog';
+import { ServiceSelector } from './service-selector';
+import { TakePaymentDialog } from './take-payment';
 
 interface JobDetailViewProps {
   job: RepairJob;
-  /** Save edits to the job */
-  onUpdate?: (updatedJob: RepairJob) => Promise<boolean>;
-  /** The server already saved this change (parts); just show it */
-  onSaved?: (updatedJob: RepairJob) => void;
+  justCreated?: boolean;
+  openPayment?: boolean;
 }
 
-const jobStatuses: JobStatus[] = [
-  'Pending',
-  'Waiting for Parts',
-  'In Progress',
-  'Ready for Pickup',
-  'Completed',
-];
+/** What the Edit form can change */
+const editable = (job: RepairJob) => ({
+  deviceMake: job.deviceMake,
+  deviceModel: job.deviceModel,
+  imei: job.imei || '',
+  passcode: job.passcode || '',
+  problemDescription: job.problemDescription,
+  estimatedCost: job.estimatedCost,
+  usedServices: job.usedServices,
+});
 
-const getStatusColor = (status: JobStatus) => {
-  switch (status) {
-    case 'Waiting for Parts':
-      return 'destructive';
-    case 'In Progress':
-      return 'default';
-    case 'Ready for Pickup':
-      return 'secondary';
-    case 'Completed':
-      return 'outline';
-    case 'Paid':
-      return 'secondary';
-    default:
-      return 'outline';
-  }
-};
-
-export function JobDetailView({ job, onUpdate, onSaved }: JobDetailViewProps) {
+export function JobDetailView({ job: savedJob, justCreated, openPayment }: JobDetailViewProps) {
   const { toast } = useToast();
   const router = useRouter();
-  const [isEditing, setIsEditing] = useState(false);
-  const [editedJob, setEditedJob] = useState<RepairJob>({
-    ...job,
-    usedServices: job.usedServices || [] // Initialize empty array if not present
-  });
-  const [newNote, setNewNote] = useState('');
-  const [newInternalNote, setNewInternalNote] = useState('');
-  const [isPartPickerOpen, setIsPartPickerOpen] = useState(false);
-  const [parts, setParts] = useState<Part[]>([]);
+  const [job, setJob] = useState(savedJob);
+  useEffect(() => setJob(savedJob), [savedJob]);
 
-  // Exit edit mode if job becomes paid
-  useEffect(() => {
-    if (job.isPaid && isEditing) {
-      setIsEditing(false);
-    }
-  }, [job.isPaid, isEditing]);
+  const [draft, setDraft] = useState<ReturnType<typeof editable> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [showPasscode, setShowPasscode] = useState(false);
+  const [readyOpen, setReadyOpen] = useState(false);
+  const [payOpen, setPayOpen] = useState(!!openPayment && isOpenJob(savedJob));
+  const [depositMode, setDepositMode] = useState<'take' | 'return' | null>(null);
+  const [parts, setParts] = useState<Part[] | null>(null);
+  const [notes, setNotes] = useState({ technicianNotes: '', internalNotes: '' });
 
-  const handleEditClick = () => {
-    if (job.isPaid) {
-      return; // Prevent editing paid jobs
+  const open = isOpenJob(job);
+  const { partsPrice, laborCost, totalAmount } = repairTotals(job);
+  const price = job.totalAmount ?? totalAmount;
+  const deposit = depositTotal(job);
+  const dirty = !!draft && JSON.stringify(draft) !== JSON.stringify(editable(job));
+  useUnsavedChanges(dirty);
+
+  /** Runs one saved change; shows why when it fails. */
+  const save = async (action: () => Promise<{ success: boolean; error?: string }>, change: Partial<RepairJob>, done?: string) => {
+    setBusy(true);
+    try {
+      const result = await action();
+      if (!result.success) throw new Error(result.error);
+      setJob(current => ({ ...current, ...change, updatedAt: new Date().toISOString() }));
+      if (done) toast({ title: done });
+      router.refresh();
+      return true;
+    } catch (error) {
+      toast({ title: 'Not saved', description: error instanceof Error ? error.message : undefined, variant: 'destructive' });
+      return false;
+    } finally {
+      setBusy(false);
     }
-    setIsEditing(true);
   };
 
-  const handleSave = async () => {
-    if (!Number.isFinite(editedJob.estimatedCost)) {
-      toast({ title: 'Estimated cost is missing', variant: 'destructive' });
+  const setStatus = async (status: JobStatus) => {
+    if (status === job.status) return;
+    const ok = await save(() => updateRepairJobStatus(job.id, status), { status });
+    if (ok && status === 'Ready for Pickup') setReadyOpen(true);
+  };
+
+  const saveEdit = async () => {
+    if (!draft) return;
+    if (!draft.deviceModel.trim() || !draft.problemDescription.trim()) {
+      toast({ title: 'Model and problem are needed', variant: 'destructive' });
       return;
     }
-    if (await onUpdate?.(editedJob)) setIsEditing(false);
+    const next = { ...draft, imei: normalizeImei(draft.imei) };
+    const newPrice = repairTotals({ ...job, ...next }).totalAmount;
+    if (newPrice !== totalAmount) {
+      const ok = await confirmChange({
+        title: 'Change the price?',
+        description: `Job ${job.jobId} goes from ${formatMoney(totalAmount)} to ${formatMoney(newPrice)}.`,
+        action: 'Change price',
+      });
+      if (!ok) return;
+    }
+    if (await save(() => updateRepairJob(job.id, next), next, 'Job saved')) setDraft(null);
   };
 
-  const handleCancel = () => {
-    setEditedJob({ ...job, usedServices: job.usedServices || [] });
-    setIsEditing(false);
-  };
-
-  // While editing, notes are saved with everything else. Otherwise they are saved right away.
-  const addNote = async (field: 'technicianNotes' | 'internalNotes', text: string, clear: () => void) => {
-    const note = text.trim();
+  const addNote = async (field: 'technicianNotes' | 'internalNotes') => {
+    const note = notes[field].trim();
     if (!note) return;
-    const updated = { ...editedJob, [field]: [...(editedJob[field] || []), note] };
-    if (!isEditing && !(await onUpdate?.(updated))) return;
-    setEditedJob(updated);
-    clear();
+    const list = [...job[field], note];
+    if (await save(() => updateRepairJob(job.id, { [field]: list }), { [field]: list })) setNotes(n => ({ ...n, [field]: '' }));
   };
-  const addTechnicianNote = () => addNote('technicianNotes', newNote, () => setNewNote(''));
-  const addInternalNote = () => addNote('internalNotes', newInternalNote, () => setNewInternalNote(''));
 
-  const handlePrintInvoice = () => {
-    if (!job.isPaid) return;
-
+  const openParts = async () => {
+    setBusy(true);
     try {
-      const { partsPrice, laborCost, totalAmount } = repairTotals(job);
-
-      const printData: InvoicePrintData = {
-        jobId: job.jobId,
-        invoiceNumber: job.jobId,
-        customerName: job.customerName,
-        customerPhone: job.customerPhone,
-        deviceInfo: `${job.deviceMake} ${job.deviceModel}`,
-        problemDescription: job.problemDescription,
-        laborCost: laborCost,
-        partsCost: partsPrice,
-        totalAmount: totalAmount,
-        paymentMethod: 'Paid', // Since it's already paid
-        paidAmount: totalAmount,
-        profit: 0, // We don't calculate profit in the print view
-        createdAt: job.paidAt || job.completedAt || job.createdAt,
-        usedParts: job.usedParts?.map(part => ({
-          partName: part.partName,
-          quantity: part.quantity,
-          cost: part.price, // Use price for customer invoice
-          total: part.price * part.quantity
-        })) || [],
-        usedServices: job.usedServices?.map(service => ({
-          serviceName: service.serviceName,
-          quantity: service.quantity,
-          price: service.price,
-          total: service.total
-        })) || []
-      };
-
-      printRepairInvoiceThermal(printData);
-      
-      toast({
-        title: 'Thermal Receipt Printed',
-        description: `Compact receipt for Job ${job.jobId} has been sent to the thermal printer.`,
-      });
-    } catch (error) {
-      console.error('Error printing invoice:', error);
-      toast({
-        title: 'Print Error',
-        description: 'Failed to print invoice. Please try again.',
-        variant: 'destructive',
-      });
+      setParts(await getParts());
+    } catch {
+      toast({ title: 'Could not load parts', variant: 'destructive' });
+    } finally {
+      setBusy(false);
     }
   };
 
-  // Load parts when component mounts
-  useEffect(() => {
-    const loadParts = async () => {
-      try {
-        const partsData = await getParts();
-        setParts(partsData);
-      } catch (error) {
-        console.error('Error loading parts:', error);
-      }
-    };
-    loadParts();
-  }, []);
-
-  const handlePartSelected = async (part: Part) => {
-    try {
-      // Use the proper API function to add part to job
-      const result = await addPartToJob(job.id, part.id, 1);
-      
-      if (result.success) {
-        const existing = editedJob.usedParts.find(p => p.partId === part.id);
-        const usedParts: UsedPart[] = existing
-          ? editedJob.usedParts.map(p =>
-              p.partId === part.id ? { ...p, quantity: p.quantity + 1, total: (p.quantity + 1) * p.price } : p
-            )
-          : [
-              ...editedJob.usedParts,
-              { partId: part.id, partName: part.name, quantity: 1, cost: part.avgCost || 0, price: part.price || 0, total: part.price || 0 },
-            ];
-        setEditedJob({ ...editedJob, usedParts });
-        onSaved?.({ ...job, usedParts });
-
-        toast({
-          title: 'Part Added',
-          description: `${part.name} has been added to the job`,
-        });
-      } else {
-        toast({
-          title: 'Error',
-          description: result.error || 'Failed to add part to job',
-          variant: 'destructive',
-        });
-      }
-    } catch (error) {
-      console.error('Error adding part:', error);
-      toast({
-        title: 'Error',
-        description: 'An unexpected error occurred',
-        variant: 'destructive',
-      });
-    }
-    
-    setIsPartPickerOpen(false);
+  const addPart = (part: Part) => {
+    const existing = job.usedParts.find(p => p.partId === part.id);
+    const usedParts: UsedPart[] = existing
+      ? job.usedParts.map(p => (p.partId === part.id ? { ...p, quantity: p.quantity + 1, total: (p.quantity + 1) * p.price } : p))
+      : [...job.usedParts, { partId: part.id, partName: part.name, quantity: 1, cost: part.avgCost || 0, price: part.price || 0, total: part.price || 0 }];
+    return save(() => addPartToJob(job.id, part.id, 1), { usedParts }, `${part.name} added, 1 taken from stock`);
   };
 
-  const handleRemovePart = async (partId: string, partName: string) => {
-    try {
-      const result = await removePartFromJob(job.id, partId, 1);
-      
-      if (result.success) {
-        // Update local state to reflect the change immediately
-        const existingPartIndex = editedJob.usedParts.findIndex(p => p.partId === partId);
-        
-        if (existingPartIndex >= 0) {
-          const existingPart = editedJob.usedParts[existingPartIndex];
-          let updatedParts = [...editedJob.usedParts];
-          
-          if (existingPart.quantity > 1) {
-            // Decrease quantity by 1
-            updatedParts[existingPartIndex] = {
-              ...existingPart,
-              quantity: existingPart.quantity - 1,
-              total: (existingPart.quantity - 1) * existingPart.price
-            };
-          } else {
-            // Remove the part completely
-            updatedParts.splice(existingPartIndex, 1);
-          }
-          
-          setEditedJob({ ...editedJob, usedParts: updatedParts });
-          onSaved?.({ ...job, usedParts: updatedParts });
-          
-          toast({
-            title: 'Part Removed',
-            description: `${partName} has been removed from the job`,
-          });
-        }
-      } else {
-        toast({
-          title: 'Error',
-          description: result.error || 'Failed to remove part from job',
-          variant: 'destructive',
-        });
-      }
-    } catch (error) {
-      console.error('Error removing part:', error);
-      toast({
-        title: 'Error',
-        description: 'An unexpected error occurred',
-        variant: 'destructive',
-      });
-    }
+  const removePart = async (part: UsedPart) => {
+    const ok = await confirmChange({
+      title: `Take off 1 ${part.partName}?`,
+      description: 'It goes back into your parts stock.',
+      action: 'Take off',
+      destructive: true,
+    });
+    if (!ok) return;
+    const usedParts = job.usedParts
+      .map(p => (p.partId === part.partId ? { ...p, quantity: p.quantity - 1, total: (p.quantity - 1) * p.price } : p))
+      .filter(p => p.quantity > 0);
+    await save(() => removePartFromJob(job.id, part.partId, 1), { usedParts }, 'Part put back in stock');
   };
+
+  const cancelJob = async () => {
+    if (deposit > 0) {
+      toast({ title: 'Give the deposit back first', description: `The store is holding ${formatMoney(deposit)} for this job.` });
+      setDepositMode('return');
+      return;
+    }
+    const hasParts = job.usedParts.length > 0;
+    const ok = await confirmChange({
+      title: `Cancel job ${job.jobId}?`,
+      description: `${hasParts ? 'The parts on it go back into stock. ' : ''}The job moves to Cancelled and you can reopen it later.`,
+      action: 'Cancel this job',
+      destructive: true,
+    });
+    if (!ok) return;
+    await save(() => cancelRepairJob(job.id, hasParts), { status: 'Cancelled', passcode: '', usedParts: [] }, 'Job cancelled');
+  };
+
+  const printed = (ok: boolean) => {
+    if (!ok) toast({ title: 'The print window was blocked', description: 'Allow pop-ups for this site, then print again.', variant: 'destructive' });
+  };
+  const slip = {
+    jobId: job.jobId,
+    customerName: job.customerName,
+    customerPhone: job.customerPhone,
+    device: deviceName(job),
+    imei: job.imei || job.serialNumber,
+    problem: job.problemDescription,
+    conditions: job.deviceConditions,
+    price,
+    deposit,
+    createdAt: job.createdAt,
+  };
+
+  const printReceipt = (paid: RepairJob) => {
+    const total = paid.totalAmount ?? totalAmount;
+    const extra = Math.round((total - partsPrice - laborCost) * 100) / 100;
+    const services = job.usedServices.map(s => ({ serviceName: s.serviceName, quantity: s.quantity, price: s.price, total: s.total }));
+    if (services.length > 0 && extra !== 0) services.push({ serviceName: extra < 0 ? 'Discount' : 'Repair Service', quantity: 1, price: extra, total: extra });
+    printRepairInvoiceThermal({
+      jobId: job.jobId,
+      invoiceNumber: job.jobId,
+      customerName: job.customerName,
+      customerPhone: job.customerPhone,
+      deviceInfo: deviceName(job),
+      problemDescription: job.problemDescription,
+      laborCost: Math.round((total - partsPrice) * 100) / 100,
+      partsCost: partsPrice,
+      totalAmount: total,
+      paymentMethod: PAYMENT_METHODS.find(m => m.value === paid.paymentMethod)?.label ?? 'Paid',
+      paidAmount: total,
+      profit: 0,
+      createdAt: paid.paidAt || job.createdAt,
+      usedParts: job.usedParts.map(p => ({ partName: p.partName, quantity: p.quantity, cost: p.price, total: p.price * p.quantity })),
+      usedServices: services,
+    });
+  };
+
+  const field = (key: 'deviceMake' | 'deviceModel' | 'imei' | 'passcode', label: string) => (
+    <div className="space-y-1.5">
+      <Label htmlFor={`edit-${key}`}>{label}</Label>
+      <Input id={`edit-${key}`} autoComplete="off" value={draft![key]} onChange={e => setDraft({ ...draft!, [key]: e.target.value })} />
+    </div>
+  );
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-3xl font-bold">{job.jobId}</h1>
-          <Badge variant={getStatusColor(editedJob.status)} className="text-sm">
-            {editedJob.status}
-          </Badge>
-          {job.isPaid && (
-            <Badge variant="default" className="text-sm bg-green-600 hover:bg-green-700">
-              Read only
-            </Badge>
-          )}
+    <div className="space-y-5">
+      {justCreated && open && (
+        <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-900">
+          <CheckCircle2 className="h-5 w-5" />
+          <span className="min-w-0 flex-1 font-medium">Job {job.jobId} is saved. Print the slip for the customer and the label for the phone.</span>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          {!isEditing ? (
-            <>
-              <Button 
-                variant="outline" 
-                onClick={handleEditClick}
-                disabled={job.isPaid}
-                className={job.isPaid ? "opacity-50 cursor-not-allowed" : ""}
-                title={job.isPaid ? "Cannot edit paid jobs" : "Edit job details"}
-              >
-                <Edit className="h-4 w-4 mr-2" />
-                Edit Job
-              </Button>
-              {!job.isPaid && (
-                <GenerateInvoiceDialog 
-                  job={job}
-                  onInvoiceGenerated={() => {
-                    // Navigate back to jobs page to prevent further editing
-                    router.push('/dashboard/jobs');
-                  }}
-                />
-              )}
-              {job.isPaid && (
-                <Button 
-                  variant="outline" 
-                  onClick={handlePrintInvoice}
-                  className="bg-blue-50 hover:bg-blue-100 border-blue-200"
-                >
-                  <Printer className="h-4 w-4 mr-2" />
-                  Print Invoice
-                </Button>
-              )}
-            </>
-          ) : (
-            <>
-              <Button variant="outline" onClick={handleCancel}>
-                <X className="h-4 w-4 mr-2" />
-                Cancel
-              </Button>
-              <Button onClick={handleSave}>
-                <Save className="h-4 w-4 mr-2" />
-                Save Changes
-              </Button>
-            </>
+      )}
+
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-2xl font-bold sm:text-3xl">#{job.jobId} {deviceName(job)}</h1>
+            <Badge variant={statusVariant[job.status] ?? 'outline'}>{job.status}</Badge>
+          </div>
+          <p className="mt-1 flex flex-wrap items-center gap-x-3 text-muted-foreground">
+            <span className="font-medium text-foreground">{job.customerName}</span>
+            {job.customerPhone && <a href={`tel:${job.customerPhone}`} className="inline-flex items-center gap-1 hover:underline"><Phone className="h-3.5 w-3.5" />{job.customerPhone}</a>}
+            <span className="text-sm">Checked in {formatDistanceToNow(new Date(job.createdAt), { addSuffix: true })}</span>
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {!job.isPaid && <Button variant="outline" onClick={() => printed(printRepairSlip(slip))}><Printer className="mr-2 h-4 w-4" />Slip</Button>}
+          {!job.isPaid && <Button variant="outline" onClick={() => printed(printRepairLabel(slip))}><Tag className="mr-2 h-4 w-4" />Label</Button>}
+          {job.isPaid && <Button variant="outline" onClick={() => printReceipt(job)}><Printer className="mr-2 h-4 w-4" />Receipt</Button>}
+          {open && <Button onClick={() => setPayOpen(true)} disabled={busy || !!draft}><DollarSign className="mr-1 h-4 w-4" />Take payment</Button>}
+          {job.status === 'Cancelled' && (
+            <Button variant="outline" disabled={busy} onClick={() => save(() => updateRepairJobStatus(job.id, 'Pending'), { status: 'Pending' }, 'Job reopened')}><RotateCcw className="mr-2 h-4 w-4" />Reopen job</Button>
           )}
         </div>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-3">
-        {/* Main Content - 2 columns */}
-        <div className="lg:col-span-2 space-y-6">
-          {/* Customer Information */}
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center space-x-2">
-                <Phone className="h-5 w-5" />
-                <span>Customer Information</span>
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid md:grid-cols-2 gap-4">
-                <div>
-                  <Label>Customer Name</Label>
-                  <div className="text-lg font-semibold">{job.customerName}</div>
-                </div>
-                <div>
-                  <Label>Phone Number</Label>
-                  <div className="flex items-center space-x-2">
-                    <span>{job.customerPhone}</span>
-                    <Button variant="ghost" size="sm" asChild>
-                      <a href={`tel:${job.customerPhone}`} aria-label={`Call ${job.customerName}`}>
-                        <Phone className="h-4 w-4" />
-                      </a>
-                    </Button>
-                  </div>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Device Information */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Device Information</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid md:grid-cols-2 gap-4">
-                <div>
-                  <Label>Device</Label>
-                  <div className="text-lg">{job.deviceMake} {job.deviceModel}</div>
-                </div>
-                {job.imei && (
-                  <div>
-                    <Label>IMEI</Label>
-                    <div className="font-mono text-sm">{job.imei}</div>
-                  </div>
+      {open && (
+        <div className="space-y-2">
+          <div role="group" aria-label="Status" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {WORK_STATUSES.map(status => (
+              <button
+                key={status}
+                type="button"
+                aria-pressed={job.status === status}
+                disabled={busy}
+                onClick={() => setStatus(status)}
+                className={cn(
+                  'rounded-xl border px-3 py-3 text-sm font-medium transition-all disabled:opacity-60',
+                  job.status === status ? 'border-primary bg-primary text-primary-foreground shadow-soft' : 'bg-background text-muted-foreground hover:border-primary/40 hover:text-foreground'
                 )}
-              </div>
-              
-              <div>
-                <Label>Device Conditions</Label>
-                <div className="flex flex-wrap gap-2 mt-1">
-                  {job.deviceConditions.map((condition) => (
-                    <Badge key={condition} variant="outline">
-                      {condition}
-                    </Badge>
-                  ))}
-                </div>
-              </div>
-              
-              <div>
-                <Label>Problem Description</Label>
-                {isEditing ? (
-                  <Textarea
-                    value={editedJob.problemDescription}
-                    onChange={(e) => 
-                      setEditedJob({...editedJob, problemDescription: e.target.value})
-                    }
-                    rows={3}
-                  />
-                ) : (
-                  <p className="text-sm text-muted-foreground mt-1">
-                    {job.problemDescription}
-                  </p>
-                )}
-              </div>
-            </CardContent>
-          </Card>
+              >
+                {status}
+              </button>
+            ))}
+          </div>
+          {job.status === 'Ready for Pickup' && (
+            <Button variant="outline" onClick={() => setReadyOpen(true)}><MessageSquare className="mr-2 h-4 w-4" />Text {job.customerName}</Button>
+          )}
+        </div>
+      )}
 
-          {/* Job Status & Cost */}
+      <div className="grid gap-5 lg:grid-cols-3">
+        <div className="space-y-5 lg:col-span-2">
           <Card>
-            <CardHeader>
-              <CardTitle>Job Details</CardTitle>
+            <CardHeader className="flex-row items-center justify-between space-y-0">
+              <CardTitle>Repair</CardTitle>
+              {open && !draft && <Button variant="outline" size="sm" onClick={() => setDraft(editable(job))}><Edit className="mr-2 h-4 w-4" />Edit</Button>}
             </CardHeader>
             <CardContent className="space-y-4">
-              <div className="grid md:grid-cols-3 gap-4">
-                <div>
-                  <Label>Status</Label>
-                  {isEditing ? (
-                    <Select 
-                      value={editedJob.status} 
-                      onValueChange={(value: JobStatus) => 
-                        setEditedJob({...editedJob, status: value})
-                      }
+              {draft ? (
+                <>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    {field('deviceMake', 'Make')}
+                    {field('deviceModel', 'Model')}
+                    {field('imei', 'IMEI or serial')}
+                    {field('passcode', 'Passcode')}
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="edit-problem">Problem</Label>
+                    <Textarea id="edit-problem" rows={3} value={draft.problemDescription} onChange={e => setDraft({ ...draft, problemDescription: e.target.value })} />
+                  </div>
+                  <div className="max-w-48 space-y-1.5">
+                    <Label htmlFor="edit-price">Quoted price</Label>
+                    <MoneyInput id="edit-price" label="Quoted price" value={draft.estimatedCost} onChange={estimatedCost => setDraft({ ...draft, estimatedCost })} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Services <span className="font-normal text-muted-foreground">(optional, these replace the quoted price)</span></Label>
+                    <ServiceSelector selectedServices={draft.usedServices} onServicesChange={usedServices => setDraft({ ...draft, usedServices })} />
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <Button
+                      variant="ghost"
+                      disabled={busy}
+                      onClick={async () => {
+                        if (dirty && !(await confirmChange({ title: 'Discard your changes?', description: "What you changed isn't saved yet.", action: 'Discard', destructive: true }))) return;
+                        setDraft(null);
+                      }}
                     >
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {jobStatuses.map(status => (
-                          <SelectItem key={status} value={status}>
-                            {status}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  ) : (
-                    <Badge variant={getStatusColor(job.status)}>
-                      {job.status}
-                    </Badge>
-                  )}
-                </div>
-                
-                <div>
-                  <Label>Estimated Cost</Label>
-                  {isEditing ? (
-                    <Input
-                      type="number"
-                      step="0.01"
-                      value={Number.isFinite(editedJob.estimatedCost) ? editedJob.estimatedCost : ''}
-                      onChange={(e) => 
-                        setEditedJob({
-                          ...editedJob, 
-                          estimatedCost: parseFloat(e.target.value)
-                        })
-                      }
-                    />
-                  ) : (
-                    <div className="text-lg font-semibold">${job.estimatedCost}</div>
-                  )}
-                </div>
-                
-                {job.actualCost && (
-                  <div>
-                    <Label>Actual Cost</Label>
-                    {isEditing ? (
-                      <Input
-                        type="number"
-                        step="0.01"
-                        value={editedJob.actualCost || ''}
-                        onChange={(e) => 
-                          setEditedJob({
-                            ...editedJob, 
-                            actualCost: parseFloat(e.target.value)
-                          })
-                        }
-                      />
-                    ) : (
-                      <div className="text-lg font-semibold text-green-600">
-                        ${job.actualCost}
+                      Cancel
+                    </Button>
+                    <Button onClick={saveEdit} disabled={busy || !dirty}><Save className="mr-2 h-4 w-4" />Save</Button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <p className="text-lg">{job.problemDescription}</p>
+                  <dl className="grid gap-4 text-sm sm:grid-cols-2">
+                    {(job.imei || job.serialNumber) && (
+                      <div><dt className="text-muted-foreground">IMEI or serial</dt><dd className="font-mono">{[job.imei, job.serialNumber].filter(Boolean).join(' / ')}</dd></div>
+                    )}
+                    {job.passcode && (
+                      <div>
+                        <dt className="text-muted-foreground">Passcode</dt>
+                        <dd className="flex items-center gap-2 font-mono text-base">
+                          {showPasscode ? job.passcode : '••••••'}
+                          <button type="button" onClick={() => setShowPasscode(s => !s)} aria-label={showPasscode ? 'Hide passcode' : 'Show passcode'} className="text-muted-foreground hover:text-foreground">
+                            {showPasscode ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                          </button>
+                        </dd>
                       </div>
                     )}
-                  </div>
-                )}
-              </div>
-
-              {/* Services Section */}
-              {isEditing && (
-                <div className="col-span-full">
-                  <Label>Services</Label>
-                  <ServiceSelector
-                    selectedServices={editedJob.usedServices}
-                    onServicesChange={(services) => 
-                      setEditedJob({ ...editedJob, usedServices: services })
-                    }
-                  />
-                </div>
-              )}
-
-              {/* Display services in read-only mode */}
-              {!isEditing && editedJob.usedServices.length > 0 && (
-                <div className="col-span-full">
-                  <Label>Applied Services</Label>
-                  <div className="mt-2 space-y-2">
-                    {editedJob.usedServices.map((service) => (
-                      <div key={service.serviceId} className="flex items-center justify-between bg-gray-50 p-3 rounded">
-                        <div>
-                          <div className="font-medium">{service.serviceName}</div>
-                          <div className="text-sm text-muted-foreground">{service.serviceDescription}</div>
-                        </div>
-                        <div className="text-right">
-                          <div className="font-medium">
-                            {service.quantity} × ${service.price.toFixed(2)} = ${service.total.toFixed(2)}
-                          </div>
-                        </div>
+                    {job.deviceConditions.length > 0 && (
+                      <div className="sm:col-span-2">
+                        <dt className="mb-1 text-muted-foreground">Condition at check-in</dt>
+                        <dd className="flex flex-wrap gap-1.5">{job.deviceConditions.map(c => <Badge key={c} variant="outline">{c}</Badge>)}</dd>
                       </div>
-                    ))}
-                    <div className="text-right font-bold">
-                      Total Services: ${editedJob.usedServices.reduce((sum, s) => sum + s.total, 0).toFixed(2)}
-                    </div>
-                  </div>
-                </div>
+                    )}
+                  </dl>
+                </>
               )}
-
-              <div className="grid md:grid-cols-2 gap-4">
-                
-                {job.priority && (
-                  <div>
-                    <Label>Priority</Label>
-                    <Badge 
-                      variant={
-                        job.priority === 'Urgent' ? 'destructive' :
-                        job.priority === 'High' ? 'default' : 'outline'
-                      }
-                    >
-                      {job.priority}
-                    </Badge>
-                  </div>
-                )}
-              </div>
             </CardContent>
           </Card>
 
-          {/* Technician Notes */}
           <Card>
-            <CardHeader>
-              <CardTitle>Technician Notes</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              {editedJob.technicianNotes.map((note, index) => (
-                <div key={index} className="p-3 bg-muted rounded-lg">
-                  <p className="text-sm">{note}</p>
+            <CardHeader><CardTitle>Notes</CardTitle></CardHeader>
+            <CardContent className="grid gap-6 md:grid-cols-2">
+              {([['technicianNotes', 'Repair notes', 'Add a repair note'], ['internalNotes', 'Private notes', 'Add a private note']] as const).map(([key, title, placeholder]) => (
+                <div key={key} className="space-y-2">
+                  <p className="text-sm font-medium">{title}</p>
+                  {job[key].map((note, i) => <p key={i} className="rounded-lg bg-muted p-3 text-sm">{note}</p>)}
+                  {open && (
+                    <form className="flex gap-2" onSubmit={e => { e.preventDefault(); addNote(key); }}>
+                      <Input aria-label={placeholder} placeholder={placeholder} value={notes[key]} onChange={e => setNotes({ ...notes, [key]: e.target.value })} />
+                      <Button type="submit" size="icon" variant="outline" disabled={busy} aria-label={`Save ${title.toLowerCase()}`}><Plus className="h-4 w-4" /></Button>
+                    </form>
+                  )}
                 </div>
               ))}
-              
-              {!job.isPaid && <div className="flex space-x-2">
-                <Input
-                  placeholder="Add technician note..."
-                  value={newNote}
-                  onChange={(e) => setNewNote(e.target.value)}
-                  onKeyPress={(e) => e.key === 'Enter' && addTechnicianNote()}
-                />
-                <Button onClick={addTechnicianNote} size="sm" aria-label="Add technician note">
-                  <Plus className="h-4 w-4" />
-                </Button>
-              </div>}
             </CardContent>
           </Card>
         </div>
 
-        {/* Sidebar - 1 column */}
-        <div className="space-y-6">
-          {/* Timeline */}
+        <div className="space-y-5">
           <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center space-x-2">
-                <Calendar className="h-5 w-5" />
-                <span>Timeline</span>
-              </CardTitle>
+            <CardHeader><CardTitle>Price</CardTitle></CardHeader>
+            <CardContent className="space-y-2">
+              {job.usedServices.map(s => (
+                <div key={s.serviceId} className="flex justify-between gap-3 text-sm"><span>{s.serviceName}{s.quantity > 1 && ` x${s.quantity}`}</span><span className="tabular-nums">{formatMoney(s.total)}</span></div>
+              ))}
+              {job.usedServices.length > 0 && partsPrice > 0 && (
+                <div className="flex justify-between text-sm"><span>Parts</span><span className="tabular-nums">{formatMoney(partsPrice)}</span></div>
+              )}
+              <div className="flex justify-between text-xl font-bold"><span>Total</span><span className="tabular-nums">{formatMoney(price)}</span></div>
+              {open && price !== job.estimatedCost && <p className="text-sm text-amber-700">You quoted {formatMoney(job.estimatedCost)}.</p>}
+              {deposit > 0 && <div className="flex justify-between text-sm text-muted-foreground"><span>Deposit paid</span><span className="tabular-nums">-{formatMoney(deposit)}</span></div>}
+              {open && deposit > 0 && <div className="flex justify-between font-semibold"><span>Due at pickup</span><span className="tabular-nums">{formatMoney(balanceDue(job))}</span></div>}
+              {open && (
+                <div className="flex flex-wrap gap-2 pt-2">
+                  {balanceDue(job) > 0 && <Button size="sm" variant="outline" disabled={busy || !!draft} onClick={() => setDepositMode('take')}><Plus className="mr-1 h-4 w-4" />Deposit</Button>}
+                  {deposit > 0 && <Button size="sm" variant="ghost" disabled={busy || !!draft} onClick={() => setDepositMode('return')}>Give deposit back</Button>}
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="flex-row items-center justify-between space-y-0">
+              <CardTitle>Parts used</CardTitle>
+              {open && <Button variant="outline" size="sm" onClick={openParts} disabled={busy}><Plus className="mr-1 h-4 w-4" />Add part</Button>}
             </CardHeader>
             <CardContent className="space-y-3">
-              <div className="text-sm">
-                <div className="font-medium">Created</div>
-                <div className="text-muted-foreground">
-                  {formatDistanceToNow(new Date(job.createdAt), { addSuffix: true })}
-                </div>
-              </div>
-              
-              <div className="text-sm">
-                <div className="font-medium">Last Updated</div>
-                <div className="text-muted-foreground">
-                  {formatDistanceToNow(new Date(job.updatedAt), { addSuffix: true })}
-                </div>
-              </div>
-              
-              {job.completedAt && (
-                <div className="text-sm">
-                  <div className="font-medium">Completed</div>
-                  <div className="text-muted-foreground">
-                    {formatDistanceToNow(new Date(job.completedAt), { addSuffix: true })}
+              {job.usedParts.length === 0 && <p className="text-sm text-muted-foreground">None yet. Adding a part takes it from stock{job.usedServices.length === 0 ? ' and keeps the quoted price' : ''}.</p>}
+              {job.usedParts.map(part => (
+                <div key={part.partId} className="flex items-center gap-2 text-sm">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-medium">{part.partName}{part.quantity > 1 && ` x${part.quantity}`}</div>
+                    <div className="text-xs text-muted-foreground">Cost {formatMoney(part.cost * part.quantity)}, price {formatMoney(part.price * part.quantity)}</div>
                   </div>
-                </div>
-              )}
-              
-              {job.paidAt && (
-                <div className="text-sm">
-                  <div className="font-medium">Paid</div>
-                  <div className="text-muted-foreground">
-                    {formatDistanceToNow(new Date(job.paidAt), { addSuffix: true })}
-                  </div>
-                </div>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* Parts Used */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Parts Used</CardTitle>
-            </CardHeader>
-            <CardContent>
-              {editedJob.usedParts.length === 0 ? (
-                <p className="text-sm text-muted-foreground">No parts used yet</p>
-              ) : (
-                <div className="space-y-3">
-                  {editedJob.usedParts.map((part, index) => (
-                    <div key={index} className="p-3 border rounded-lg">
-                      <div className="flex items-center justify-between">
-                        <div className="flex-1">
-                          <div className="font-medium text-sm">{part.partName}</div>
-                          <div className="text-xs text-muted-foreground">
-                            Qty: {part.quantity} • Cost: ${part.cost.toFixed(2)} • Price: ${part.price.toFixed(2)}
-                          </div>
-                          <div className="text-sm font-medium mt-1">
-                            Total: ${part.total.toFixed(2)}
-                          </div>
-                        </div>
-                        {isEditing && (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => handleRemovePart(part.partId, part.partName)}
-                            className="text-red-600 hover:text-red-800 hover:bg-red-50"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-              
-              {isEditing && (
-                <Button 
-                  variant="outline" 
-                  size="sm" 
-                  className="w-full mt-3"
-                  onClick={() => setIsPartPickerOpen(true)}
-                >
-                  <Plus className="h-4 w-4 mr-2" />
-                  Add Part
-                </Button>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* Internal Notes */}
-          <Card>
-            <CardHeader>
-              <CardTitle>Internal Notes</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              {editedJob.internalNotes.map((note, index) => (
-                <div key={index} className="p-2 bg-yellow-50 border-l-4 border-yellow-400 rounded">
-                  <p className="text-sm">{note}</p>
+                  {open && <Button variant="ghost" size="icon" disabled={busy} onClick={() => removePart(part)} aria-label={`Take off ${part.partName}`}><Trash2 className="h-4 w-4 text-destructive" /></Button>}
                 </div>
               ))}
-              
-              {!job.isPaid && <div className="flex space-x-2">
-                <Input
-                  placeholder="Add internal note..."
-                  value={newInternalNote}
-                  onChange={(e) => setNewInternalNote(e.target.value)}
-                  onKeyPress={(e) => e.key === 'Enter' && addInternalNote()}
-                />
-                <Button onClick={addInternalNote} size="sm" aria-label="Add internal note">
-                  <Plus className="h-4 w-4" />
-                </Button>
-              </div>}
             </CardContent>
           </Card>
+
+          {open && !draft && (
+            <Button variant="ghost" className="w-full text-destructive hover:text-destructive" disabled={busy} onClick={cancelJob}><Ban className="mr-2 h-4 w-4" />Cancel job</Button>
+          )}
         </div>
       </div>
 
-      {/* Part Picker Modal */}
-      <PartPickerModal
-        open={isPartPickerOpen}
-        onOpenChange={setIsPartPickerOpen}
-        parts={parts}
-        onPartSelected={handlePartSelected}
-        title="Add Part to Job"
-        description="Select a part to add to this repair job"
-      />
+      <PartPickerModal open={parts !== null} onOpenChange={o => !o && setParts(null)} parts={parts ?? []} onPartSelected={addPart} title="Add a part" description="One is taken from stock right away." />
+      <ReadyTextDialog job={readyOpen ? job : null} onClose={() => setReadyOpen(false)} />
+      {depositMode && <DepositDialog job={job} mode={depositMode} onClose={() => setDepositMode(null)} onSaved={() => { setDepositMode(null); router.refresh(); }} />}
+      {payOpen && (
+        <TakePaymentDialog
+          job={job}
+          onClose={() => { setPayOpen(false); router.refresh(); }}
+          onPaid={setJob}
+          onPrint={printReceipt}
+        />
+      )}
     </div>
   );
 }

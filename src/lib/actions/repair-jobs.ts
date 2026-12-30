@@ -1,18 +1,54 @@
 'use server';
 
 import { db, isConfigured } from '@/lib/firebase';
-import { collection, addDoc, serverTimestamp, doc, getDocs, query, orderBy, updateDoc, getDoc, where } from 'firebase/firestore';
-import { RepairJob, JobStatus, DeviceCondition, UsedPart } from '@/lib/types';
+import { collection, serverTimestamp, doc, getDocs, query, updateDoc, getDoc, where, runTransaction, writeBatch, type DocumentData } from 'firebase/firestore';
+import { RepairJob, JobStatus, DeviceCondition, RepairPaymentMethod, TenderDetail, UsedPart } from '@/lib/types';
 import { revalidatePath } from 'next/cache';
 import { digitsOnly } from '@/lib/search-utils';
-import { canInvoiceJob, repairTotals } from '@/lib/repair-totals';
+import { canInvoiceJob, depositTotal, finalPriceLines, repairTotals } from '@/lib/repair-totals';
 import { dateOrToday } from '@/lib/warranty-utils';
 import { WALK_IN_CUSTOMER_ID } from '@/lib/walk-in';
 
 const DATA_PATH = 'app-data/cellsmart-data';
 const REPAIR_JOBS_COLLECTION = 'repair-jobs';
 
+/** One saved job, with every date as text so it can be sent to the browser. */
+function toJob(id: string, data: DocumentData): RepairJob {
+  const iso = (value: any): string => value?.toDate?.()?.toISOString() || (typeof value === 'string' ? value : '');
+  const now = new Date().toISOString();
+  const rest = Object.fromEntries(Object.entries(data).map(([key, value]) => [key, value?.toDate ? iso(value) : value]));
+  return {
+    ...rest,
+    id,
+    deviceConditions: data.deviceConditions || [],
+    technicianNotes: data.technicianNotes || [],
+    internalNotes: data.internalNotes || [],
+    usedParts: data.usedParts || [],
+    usedServices: data.usedServices || [],
+    createdAt: iso(data.createdAt) || now,
+    updatedAt: iso(data.updatedAt) || now,
+    completedAt: iso(data.completedAt),
+    paidAt: iso(data.paidAt),
+  } as RepairJob;
+}
+
+const tenderMethod = (method: RepairPaymentMethod): TenderDetail['method'] => (method === 'cash' ? 'Cash' : 'Card/Zelle/Wire');
+const toCents = (amount: number) => Math.round(amount * 100);
+
+function revalidateJob(id?: string) {
+  revalidatePath('/dashboard/repairs');
+  revalidatePath('/dashboard/jobs');
+  revalidatePath('/dashboard/repair-customers');
+  revalidatePath('/dashboard/finance');
+  if (id) revalidatePath(`/dashboard/jobs/${id}`);
+}
+
 interface CreateRepairJobData {
+  /** Set when the customer was picked from the list */
+  customerId?: string;
+  problems?: string[];
+  passcode?: string;
+  deposit?: { amount: number; method: RepairPaymentMethod };
   customerName: string;
   customerPhone: string;
   customerEmail?: string;
@@ -127,9 +163,15 @@ export async function getNextRepairInvoiceNumber(): Promise<string> {
   }
 }
 
-export async function createRepairJob(data: CreateRepairJobData): Promise<{ success: boolean; jobId?: string; error?: string }> {
+export async function createRepairJob(data: CreateRepairJobData): Promise<{ success: boolean; id?: string; jobId?: string; error?: string }> {
   if (!isConfigured) {
     return { success: false, error: 'Firebase is not configured.' };
+  }
+
+  const depositAmount = toCents(data.deposit?.amount || 0) / 100;
+  if (!(data.estimatedCost >= 0)) return { success: false, error: 'Enter a price.' };
+  if (depositAmount < 0 || depositAmount > data.estimatedCost) {
+    return { success: false, error: 'The deposit is more than the price.' };
   }
 
   try {
@@ -138,8 +180,8 @@ export async function createRepairJob(data: CreateRepairJobData): Promise<{ succ
     const jobId = `${jobNumber}`;
 
     // Link to the customer with this phone number, or add them so the job shows under their name
-    let customerId = '';
-    try {
+    let customerId = data.customerId || '';
+    if (!customerId) try {
       const { getCustomers, quickAddCustomer } = await import('./customers');
       const phone = digitsOnly(data.customerPhone);
       const customers = await getCustomers();
@@ -169,6 +211,8 @@ export async function createRepairJob(data: CreateRepairJobData): Promise<{ succ
       imei: data.imei || '',
       serialNumber: data.serialNumber || '',
       problemDescription: data.problemDescription,
+      problems: data.problems || [],
+      passcode: data.passcode || '',
       deviceConditions: data.deviceConditions,
       status: 'Pending',
       priority: data.priority,
@@ -191,12 +235,22 @@ export async function createRepairJob(data: CreateRepairJobData): Promise<{ succ
     const dataDocRef = doc(db, DATA_PATH);
     const repairJobsRef = collection(dataDocRef, REPAIR_JOBS_COLLECTION);
     
-    await addDoc(repairJobsRef, {
+    const jobRef = doc(repairJobsRef);
+    const batch = writeBatch(db);
+    const deposits: RepairJob['deposits'] = [];
+    if (depositAmount > 0 && data.deposit) {
+      const paymentRef = doc(collection(dataDocRef, 'payments'));
+      batch.set(paymentRef, depositPayment({ id: jobRef.id, jobId, customerId }, depositAmount, data.deposit.method));
+      deposits.push({ amount: depositAmount, method: data.deposit.method, at: new Date().toISOString(), paymentId: paymentRef.id });
+    }
+    batch.set(jobRef, {
       ...repairJob,
+      deposits,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
       dateReceived: serverTimestamp(),
     });
+    await batch.commit();
 
     // Revalidate relevant pages
     revalidatePath('/dashboard/repairs');
@@ -204,7 +258,7 @@ export async function createRepairJob(data: CreateRepairJobData): Promise<{ succ
     revalidatePath('/dashboard/repair-customers');
     revalidatePath('/dashboard/customers'); // Update customer job counts
 
-    return { success: true, jobId };
+    return { success: true, id: jobRef.id, jobId };
   } catch (error) {
     console.error('Error creating repair job:', error);
     return { success: false, error: 'Failed to create repair job.' };
@@ -222,31 +276,8 @@ export async function getRepairJobs(): Promise<RepairJob[]> {
     const repairJobsRef = collection(dataDocRef, REPAIR_JOBS_COLLECTION);
     
     const snapshot = await getDocs(repairJobsRef);
-    const jobs: RepairJob[] = snapshot.docs.map(doc => {
-      const data = doc.data();
-      
-      // Create a deep copy and convert all timestamps
-      const cleanData = JSON.parse(JSON.stringify(data, (key, value) => {
-        // Convert any Firestore timestamp to ISO string
-        if (value && typeof value === 'object' && value.seconds && value.nanoseconds) {
-          return new Date(value.seconds * 1000 + value.nanoseconds / 1000000).toISOString();
-        }
-        return value;
-      }));
-      
-      const convertedData = {
-        ...cleanData,
-        id: doc.id,
-        // Ensure all date fields are strings
-        createdAt: data.createdAt?.toDate?.()?.toISOString() || cleanData.createdAt || new Date().toISOString(),
-        updatedAt: data.updatedAt?.toDate?.()?.toISOString() || cleanData.updatedAt || new Date().toISOString(),
-        completedAt: data.completedAt?.toDate?.()?.toISOString() || cleanData.completedAt || '',
-        paidAt: data.paidAt?.toDate?.()?.toISOString() || cleanData.paidAt || '',
-        dateReceived: data.dateReceived?.toDate?.()?.toISOString() || cleanData.dateReceived || new Date().toISOString(),
-      };
-      
-      return convertedData as unknown as RepairJob;
-    });
+    // The passcode is only needed on the job's own page
+    const jobs: RepairJob[] = snapshot.docs.map(d => ({ ...toJob(d.id, d.data()), passcode: undefined }));
 
     // Sort by createdAt descending (newest first) client-side
     jobs.sort((a, b) => {
@@ -276,30 +307,8 @@ export async function getJobsByCustomerId(customerId: string): Promise<RepairJob
     const q = query(repairJobsRef, where("customerId", "==", customerId));
     const snapshot = await getDocs(q);
     
-    const jobs: RepairJob[] = snapshot.docs.map(doc => {
-      const data = doc.data();
-      
-      // Create a deep copy and convert all timestamps
-      const cleanData = JSON.parse(JSON.stringify(data, (key, value) => {
-        // Convert any Firestore timestamp to ISO string
-        if (value && typeof value === 'object' && value.seconds && value.nanoseconds) {
-          return new Date(value.seconds * 1000 + value.nanoseconds / 1000000).toISOString();
-        }
-        return value;
-      }));
-      
-      const convertedData = {
-        ...cleanData,
-        id: doc.id,
-        createdAt: data.createdAt?.toDate?.()?.toISOString() || cleanData.createdAt || new Date().toISOString(),
-        updatedAt: data.updatedAt?.toDate?.()?.toISOString() || cleanData.updatedAt || new Date().toISOString(),
-        completedAt: data.completedAt?.toDate?.()?.toISOString() || cleanData.completedAt || '',
-        paidAt: data.paidAt?.toDate?.()?.toISOString() || cleanData.paidAt || '',
-        dateReceived: data.dateReceived?.toDate?.()?.toISOString() || cleanData.dateReceived || new Date().toISOString(),
-      };
-      
-      return convertedData as unknown as RepairJob;
-    });
+    // The passcode is only needed on the job's own page
+    const jobs: RepairJob[] = snapshot.docs.map(d => ({ ...toJob(d.id, d.data()), passcode: undefined }));
 
     // Sort by createdAt descending (newest first)
     jobs.sort((a, b) => {
@@ -315,64 +324,18 @@ export async function getJobsByCustomerId(customerId: string): Promise<RepairJob
   }
 }
 
-export async function updateRepairJobStatus(jobId: string, status: JobStatus): Promise<{ success: boolean; error?: string }> {
-  if (!isConfigured) {
-    return { success: false, error: 'Firebase is not configured.' };
+export async function updateRepairJobStatus(id: string, status: JobStatus): Promise<{ success: boolean; error?: string }> {
+  // Paid needs the money recorded and Cancelled needs the parts and deposit settled
+  if (status === 'Paid' || status === 'Cancelled') {
+    return { success: false, error: 'Use Take payment or Cancel job for that.' };
   }
-
-  try {
-    const dataDocRef = doc(db, DATA_PATH);
-    const jobRef = doc(dataDocRef, `${REPAIR_JOBS_COLLECTION}/${jobId}`);
-    
-    // Get the current job data to check previous status and parts used
-    const jobDoc = await getDoc(jobRef);
-    if (!jobDoc.exists()) {
-      return { success: false, error: 'Job not found.' };
-    }
-
-    const currentJob = jobDoc.data() as RepairJob;
-    
-    // Prevent editing paid jobs (unless transitioning to paid status)
-    if (currentJob.isPaid && status !== 'Paid') {
-      return { success: false, error: 'Cannot modify status of a paid job.' };
-    }
-    
-    const updateData: any = {
-      status,
-      updatedAt: serverTimestamp(),
-    };
-
-    // Set completion date if marking as completed
-    if (status === 'Completed') {
-      updateData.completedAt = serverTimestamp();
-    }
-
-    // Set paid date if marking as paid
-    if (status === 'Paid') {
-      updateData.paidAt = serverTimestamp();
-      updateData.isPaid = true;
-    }
-
-    await updateDoc(jobRef, updateData);
-
-    // Parts are taken out of stock when they are added to the job, not here
-
-    // Revalidate pages
-    revalidatePath('/dashboard/repairs');
-    revalidatePath('/dashboard/jobs');
-    revalidatePath('/dashboard/parts'); // Also revalidate parts page since inventory changed
-
-    return { success: true };
-  } catch (error) {
-    console.error('Error updating repair job status:', error);
-    return { success: false, error: 'Failed to update job status.' };
-  }
+  return updateRepairJob(id, { status });
 }
 
 // Function to update general job details (not just status)
 export async function updateRepairJob(
   jobId: string, 
-  updates: Partial<Pick<RepairJob, 'problemDescription' | 'estimatedCost' | 'actualCost' | 'laborCost' | 'status' | 'technicianNotes' | 'internalNotes' | 'usedServices'>>
+  updates: Partial<Pick<RepairJob, 'deviceMake' | 'deviceModel' | 'imei' | 'passcode' | 'problemDescription' | 'estimatedCost' | 'status' | 'technicianNotes' | 'internalNotes' | 'usedServices'>>
 ): Promise<{ success: boolean; error?: string }> {
   if (!isConfigured) {
     return { success: false, error: 'Firebase is not configured.' };
@@ -402,8 +365,8 @@ export async function updateRepairJob(
     };
 
     // A job becomes paid only by making its invoice, so the money is always recorded
-    if (updates.status === 'Paid') {
-      return { success: false, error: 'Use Generate Invoice to take the payment.' };
+    if (updates.status === 'Paid' || updates.status === 'Cancelled') {
+      return { success: false, error: 'Use Take payment or Cancel job for that.' };
     }
 
     // Set completion date if status is being changed to completed
@@ -642,7 +605,7 @@ export async function getRepairJobStats() {
       jobs: jobStats,
       revenue,
       recentJobs: jobs.slice(0, 10),
-      pendingPickups: jobs.filter(job => job.status === 'Ready for Pickup').slice(0, 5),
+      pendingPickups: jobs.filter(job => job.status === 'Ready for Pickup' && !job.isPaid).slice(0, 5),
     };
   } catch (error) {
     console.error('Error getting repair job stats:', error);
@@ -668,39 +631,102 @@ export async function getRepairJobStats() {
   }
 }
 
-export async function getRepairJobById(jobId: string): Promise<RepairJob | null> {
+export async function getRepairJobById(id: string): Promise<RepairJob | null> {
+  if (!isConfigured) return null;
   try {
-    const jobs = await getRepairJobs();
-    const job = jobs.find(j => j.id === jobId);
-    return job || null;
+    const snap = await getDoc(doc(doc(db, DATA_PATH), REPAIR_JOBS_COLLECTION, id));
+    return snap.exists() ? toJob(snap.id, snap.data()) : null;
   } catch (error) {
     console.error('Error fetching repair job by ID:', error);
     return null;
   }
 }
 
-// Interface for repair invoice data
-interface RepairInvoiceData {
-  jobId: string;
-  customerName: string;
-  customerPhone: string;
-  deviceMake: string;
-  deviceModel: string;
-  problemDescription: string;
-  laborCost: number;
-  partsCost: number;
-  totalAmount: number;
-  paymentMethod: 'cash' | 'credit_card' | 'zelle' | 'venmo';
-  cashAmount?: number;
-  cardAmount?: number;
+function depositPayment(job: Pick<RepairJob, 'id' | 'jobId' | 'customerId'>, amount: number, method: RepairPaymentMethod) {
+  const back = amount < 0;
+  return {
+    customerId: job.customerId || WALK_IN_CUSTOMER_ID,
+    paymentDate: serverTimestamp(),
+    recordedBy: 'system_repair',
+    amountPaid: amount,
+    type: back ? 'refund' : 'payment',
+    appliedToInvoices: [],
+    tenderDetails: [{ method: tenderMethod(method), amount: Math.abs(amount) }],
+    notes: back ? `Deposit given back for repair job ${job.jobId}` : `Deposit for repair job ${job.jobId}`,
+    repairJobId: job.id,
+    repairDeposit: true,
+  };
 }
 
+/** Takes a deposit, or gives one back when the amount is negative. */
+export async function addRepairDeposit(id: string, amount: number, method: RepairPaymentMethod): Promise<{ success: boolean; error?: string }> {
+  if (!isConfigured) return { success: false, error: 'Firebase is not configured.' };
+  const rounded = toCents(amount) / 100;
+  if (!rounded) return { success: false, error: 'Enter an amount.' };
+
+  try {
+    const dataDocRef = doc(db, DATA_PATH);
+    const jobRef = doc(dataDocRef, REPAIR_JOBS_COLLECTION, id);
+    const error = await runTransaction(db, async tx => {
+      const snap = await tx.get(jobRef);
+      if (!snap.exists()) return 'Job not found.';
+      const job = toJob(snap.id, snap.data());
+      if (job.isPaid) return 'This job is already paid.';
+      if (rounded > 0 && job.status === 'Cancelled') return 'This job is cancelled.';
+      const held = depositTotal(job);
+      if (toCents(held + rounded) < 0) return `Only $${held.toFixed(2)} was left as a deposit.`;
+      if (rounded > 0 && toCents(held + rounded) > toCents(repairTotals(job).totalAmount)) return 'The deposit is more than the price.';
+      const paymentRef = doc(collection(dataDocRef, 'payments'));
+      tx.set(paymentRef, depositPayment(job, rounded, method));
+      tx.update(jobRef, {
+        deposits: [...(job.deposits || []), { amount: rounded, method, at: new Date().toISOString(), paymentId: paymentRef.id }],
+        updatedAt: serverTimestamp(),
+      });
+      return null;
+    });
+    if (error) return { success: false, error };
+    revalidateJob(id);
+    return { success: true };
+  } catch (error) {
+    console.error('Error saving repair deposit:', error);
+    return { success: false, error: 'Failed to save the deposit.' };
+  }
+}
+
+/** Closes a job that won't be repaired. The job stays in the list and can be reopened. */
+export async function cancelRepairJob(id: string, returnParts: boolean): Promise<{ success: boolean; error?: string }> {
+  const job = await getRepairJobById(id);
+  if (!job) return { success: false, error: 'Job not found.' };
+  if (job.isPaid) return { success: false, error: 'This job is already paid.' };
+  if (depositTotal(job) > 0) return { success: false, error: 'Give the deposit back first.' };
+
+  if (returnParts) {
+    for (const part of job.usedParts) {
+      const result = await removePartFromJob(id, part.partId, part.quantity);
+      if (!result.success) return { success: false, error: `${part.partName}: ${result.error}` };
+    }
+  }
+  try {
+    const jobRef = doc(doc(db, DATA_PATH), REPAIR_JOBS_COLLECTION, id);
+    await updateDoc(jobRef, { status: 'Cancelled', passcode: '', cancelledAt: serverTimestamp(), updatedAt: serverTimestamp() });
+    revalidateJob(id);
+    return { success: true };
+  } catch (error) {
+    console.error('Error cancelling repair job:', error);
+    return { success: false, error: 'Failed to cancel the job.' };
+  }
+}
+
+/**
+ * Takes the payment and closes the job: one invoice for the final price, paid by any deposit
+ * plus what is handed over now.
+ */
 export async function generateRepairInvoice(
-  jobId: string,
-  paymentData: {
-    paymentMethod: 'cash' | 'credit_card' | 'zelle' | 'venmo';
-    cashAmount?: number;
-    cardAmount?: number;
+  id: string,
+  payment: {
+    paymentMethod: RepairPaymentMethod;
+    /** What the customer pays in total, deposit included. The screen shows it before asking. */
+    finalPrice: number;
     /** Today in the store, from the browser */
     today?: string;
   }
@@ -708,164 +734,111 @@ export async function generateRepairInvoice(
   if (!isConfigured) {
     return { success: false, error: 'Firebase is not configured.' };
   }
+  if (!Number.isFinite(payment.finalPrice) || payment.finalPrice < 0) {
+    return { success: false, error: 'Enter the price.' };
+  }
 
   try {
-    // Get the repair job
     const dataDocRef = doc(db, DATA_PATH);
-    const repairJobRef = doc(dataDocRef, `${REPAIR_JOBS_COLLECTION}/${jobId}`);
-    const jobDoc = await getDoc(repairJobRef);
-    
-    if (!jobDoc.exists()) {
-      return { success: false, error: 'Repair job not found.' };
-    }
-    
-    const job = { id: jobDoc.id, ...jobDoc.data() } as RepairJob;
-    
-    // The repair must be finished and not paid yet
-    if (job.isPaid || !canInvoiceJob(job)) {
-      return { success: false, error: 'Set the job to "Ready for Pickup" or "Completed" before making its invoice.' };
-    }
-    
-    // What the customer pays: selling price of parts plus services, or the estimate when neither was entered
-    const { partsPrice, laborCost, totalAmount } = repairTotals(job);
-    const partsCost = job.usedParts?.reduce((total, part) => total + (part.cost * part.quantity), 0) || 0;
-    const today = dateOrToday(paymentData.today);
-    const totalPayment = (paymentData.cashAmount || 0) + (paymentData.cardAmount || 0);
-    
-    // Validate payment amount
-    if (totalAmount - totalPayment >= 0.005) {
-      return { success: false, error: `Insufficient payment. Total due: $${totalAmount.toFixed(2)}, Received: $${totalPayment.toFixed(2)}` };
-    }
-    
-    // Create invoice data for finance system
-    const invoiceData = {
-      customerId: job.customerId || WALK_IN_CUSTOMER_ID,
-      customerName: job.customerName,
-      customerPhone: job.customerPhone,
-      jobId: job.jobId,
-      deviceInfo: `${job.deviceMake} ${job.deviceModel}`,
-      problemDescription: job.problemDescription,
-      laborCost: laborCost,
-      partsCost: partsPrice, // Use selling price for customer invoice
-      subtotal: totalAmount,
-      tax: 0, // Add tax calculation if needed
-      total: totalAmount,
-      paymentMethod: paymentData.paymentMethod,
-      cashAmount: paymentData.cashAmount || 0,
-      cardAmount: paymentData.cardAmount || 0,
-      profit: totalAmount - partsCost, // what was charged minus what the parts cost
-      type: 'repair_service',
-      createdAt: new Date().toISOString(),
-    };
-    
-    // Generate repair invoice number with REP- prefix
-    const repairInvoiceNumber = await getNextRepairInvoiceNumber();
-    
-    // Add to invoices collection (finance system)
-    const invoicesRef = collection(dataDocRef, 'invoices');
-    const invoiceDoc = await addDoc(invoicesRef, {
-      ...invoiceData,
-      invoiceNumber: repairInvoiceNumber,
-      issueDate: today,
-      dueDate: today, // Same day for repair jobs
-      createdAt: serverTimestamp(),
-      status: 'Paid',
-      amountPaid: totalAmount,
-      paymentIds: [], // Will be updated after payment record creation
-      items: [
-        // Add services as individual line items
-        ...job.usedServices?.map((service, index) => ({
-          id: `service_${index + 1}`,
-          productName: service.serviceName,
-          description: service.serviceDescription,
-          quantity: service.quantity,
-          unitPrice: service.price,
-          total: service.total,
-          isCustom: true,
-        })) || [],
-        // Fallback to generic labor if no services
-        ...((!job.usedServices || job.usedServices.length === 0) && laborCost > 0 ? [{
-          id: '1',
-          productName: `Repair Service - ${job.deviceMake} ${job.deviceModel}`,
-          description: job.problemDescription,
-          quantity: 1,
-          unitPrice: laborCost,
-          total: laborCost,
-          isCustom: true,
-        }] : []),
-        // Add parts
-        ...job.usedParts?.map((part, index) => ({
-          id: `part_${index + 2}`,
-          productName: part.partName,
-          description: `Replacement part`,
-          quantity: part.quantity,
-          unitPrice: part.price, // Use selling price for customer invoice
-          total: part.price * part.quantity,
-          isCustom: false,
-        })) || []
-      ]
+    const jobRef = doc(dataDocRef, REPAIR_JOBS_COLLECTION, id);
+    const invoiceRef = doc(collection(dataDocRef, 'invoices'));
+    const paymentRef = doc(collection(dataDocRef, 'payments'));
+    const today = dateOrToday(payment.today);
+    const [invoiceNumber, jobPaymentId] = await Promise.all([getNextRepairInvoiceNumber(), getNextJobPaymentNumber()]);
+
+    // All or nothing, so a job can't end up charged twice or invoiced without being closed
+    const error = await runTransaction(db, async tx => {
+      const snap = await tx.get(jobRef);
+      if (!snap.exists()) return 'Repair job not found.';
+      const job = toJob(snap.id, snap.data());
+      if (job.isPaid) return 'This job is already paid.';
+      if (!canInvoiceJob(job)) return 'This job is cancelled. Reopen it first.';
+
+      const { partsPrice, laborCost, adjustment, totalAmount } = finalPriceLines(job, payment.finalPrice);
+      const deposit = depositTotal(job);
+      const dueNow = (toCents(totalAmount) - toCents(deposit)) / 100;
+      if (dueNow < 0) return `The deposit ($${deposit.toFixed(2)}) is more than the price. Give the difference back first.`;
+
+      const customerId = job.customerId || WALK_IN_CUSTOMER_ID;
+      const partsCost = job.usedParts.reduce((sum, p) => sum + p.cost * p.quantity, 0);
+      const device = `${job.deviceMake} ${job.deviceModel}`.trim();
+      const depositPaymentIds = (job.deposits || []).map(d => d.paymentId);
+      const line = (itemId: string, productName: string, description: string, quantity: number, unitPrice: number, isCustom: boolean) =>
+        ({ id: itemId, productName, description, quantity, unitPrice, total: toCents(unitPrice * quantity) / 100, isCustom });
+
+      tx.set(invoiceRef, {
+        customerId,
+        customerName: job.customerName,
+        customerPhone: job.customerPhone,
+        jobId: job.jobId,
+        deviceInfo: device,
+        problemDescription: job.problemDescription,
+        laborCost,
+        partsCost: partsPrice,
+        subtotal: totalAmount,
+        tax: 0,
+        total: totalAmount,
+        depositPaid: deposit,
+        paymentMethod: payment.paymentMethod,
+        cashAmount: payment.paymentMethod === 'cash' ? dueNow : 0,
+        cardAmount: payment.paymentMethod === 'cash' ? 0 : dueNow,
+        profit: totalAmount - partsCost,
+        type: 'repair_service',
+        invoiceNumber,
+        issueDate: today,
+        dueDate: today,
+        createdAt: serverTimestamp(),
+        status: 'Paid',
+        amountPaid: totalAmount,
+        paymentIds: [...depositPaymentIds, ...(dueNow > 0 ? [paymentRef.id] : [])],
+        items: [
+          ...job.usedServices.map((s, i) => line(`service_${i + 1}`, s.serviceName, s.serviceDescription || '', s.quantity, s.price, true)),
+          ...(job.usedServices.length === 0 && laborCost > 0
+            ? [line('labor', `Repair Service - ${device}`, job.problemDescription, 1, laborCost, true)]
+            : []),
+          ...job.usedParts.map((p, i) => line(`part_${i + 1}`, p.partName, 'Replacement part', p.quantity, p.price, false)),
+          ...(adjustment ? [line('adjustment', adjustment < 0 ? 'Discount' : 'Repair Service', '', 1, adjustment, true)] : []),
+        ],
+      });
+
+      if (dueNow > 0) {
+        tx.set(paymentRef, {
+          customerId,
+          paymentDate: serverTimestamp(),
+          recordedBy: 'system_repair',
+          amountPaid: dueNow,
+          type: 'payment',
+          appliedToInvoices: [invoiceRef.id],
+          tenderDetails: [{ method: tenderMethod(payment.paymentMethod), amount: dueNow }],
+          notes: `${jobPaymentId}: Repair service payment for Job ${job.jobId} - ${device}`,
+          jobPaymentId,
+          repairJobId: job.id,
+        });
+      }
+      depositPaymentIds.forEach(pid => tx.update(doc(dataDocRef, 'payments', pid), { appliedToInvoices: [invoiceRef.id] }));
+
+      tx.update(jobRef, {
+        status: 'Paid',
+        passcode: '',
+        invoiceGenerated: true,
+        isPaid: true,
+        completedAt: serverTimestamp(),
+        paidAt: serverTimestamp(),
+        totalAmount,
+        paymentMethod: payment.paymentMethod,
+        invoiceId: invoiceRef.id,
+        paymentId: jobPaymentId,
+        updatedAt: serverTimestamp(),
+      });
+      return null;
     });
-    
-    // Create payment record in finance system with proper structure
-    const paymentId = await getNextJobPaymentNumber();
-    const paymentsRef = collection(dataDocRef, 'payments');
-    
-    // Build tender details based on payment method
-    const tenderDetails: { method: 'Cash' | 'Check' | 'Card/Zelle/Wire' | 'StoreCredit'; amount: number }[] = [];
-    // The amount kept, not the cash handed over before change
-    tenderDetails.push({
-      method: paymentData.paymentMethod === 'cash' ? 'Cash' : 'Card/Zelle/Wire',
-      amount: totalAmount,
-    });
-    
-    const paymentRecord = await addDoc(paymentsRef, {
-      customerId: job.customerId || WALK_IN_CUSTOMER_ID,
-      paymentDate: serverTimestamp(),
-      recordedBy: 'system_repair', // Indicate this is from repair system
-      amountPaid: totalAmount,
-      type: 'payment',
-      appliedToInvoices: [invoiceDoc.id],
-      tenderDetails: tenderDetails,
-      notes: `${paymentId}: Repair service payment for Job ${job.jobId} - ${job.deviceMake} ${job.deviceModel}`,
-      jobPaymentId: paymentId, // Custom field to track job payment ID
-      repairJobId: job.id // Link back to repair job
-    });
-    
-    // Update the invoice with the payment ID
-    await updateDoc(invoiceDoc, {
-      paymentIds: [paymentRecord.id]
-    });
-    
-    // NOTE: Inventory deduction now happens when parts are added to jobs, not during invoice generation
-    // This prevents double deduction and ensures parts are reserved as soon as they're assigned to a job
-    console.log(`📋 Invoice generation for Job ${job.jobId} - Parts inventory was already deducted when parts were added to job`);
-    
-    // Update repair job status to Paid and mark as invoiced
-    await updateDoc(repairJobRef, {
-      status: 'Paid',
-      invoiceGenerated: true,
-      isPaid: true,
-      completedAt: serverTimestamp(),
-      paidAt: serverTimestamp(),
-      totalAmount,
-      invoiceId: invoiceDoc.id,
-      paymentId: paymentId,
-      updatedAt: serverTimestamp(),
-    });
-    
-    // Revalidate pages
-    revalidatePath('/dashboard/jobs');
-    revalidatePath('/dashboard/repair-customers');
+    if (error) return { success: false, error };
+
+    revalidateJob(id);
     revalidatePath('/dashboard/invoices');
-    revalidatePath('/dashboard/finance');
-    
-    return { 
-      success: true, 
-      invoiceId: invoiceDoc.id,
-      invoiceNumber: repairInvoiceNumber,
-    };
+    return { success: true, invoiceId: invoiceRef.id, invoiceNumber };
   } catch (error) {
     console.error('Error generating repair invoice:', error);
-    return { success: false, error: 'Failed to generate invoice.' };
+    return { success: false, error: 'Failed to take the payment.' };
   }
 }

@@ -255,7 +255,8 @@ export type JobStatus =
   | 'In Progress' 
   | 'Ready for Pickup'
   | 'Completed'
-  | 'Paid';
+  | 'Paid'
+  | 'Cancelled';
 
 export type DeviceCondition = 
   | 'Scratched Screen'
@@ -322,6 +323,15 @@ export type UsedService = {
   total: number;
 };
 
+export type RepairPaymentMethod = 'cash' | 'credit_card' | 'zelle' | 'venmo';
+
+export type RepairDeposit = {
+  amount: number;
+  method: RepairPaymentMethod;
+  at: string; // ISO date
+  paymentId: string;
+};
+
 export type RepairJob = {
   id: string;
   jobId: string; // Display ID like #1001
@@ -336,12 +346,16 @@ export type RepairJob = {
   serialNumber?: string;
   deviceConditions: DeviceCondition[];
   problemDescription: string;
+  problems?: string[]; // the ready-made problems that were tapped, used to look up the usual price
+  passcode?: string; // screen lock; erased when the job is paid or cancelled
   
   // Job Details
   estimatedCost: number;
   actualCost?: number;
   status: JobStatus;
   priority?: 'Low' | 'Medium' | 'High' | 'Urgent';
+  
+  deposits?: RepairDeposit[]; // money taken before pickup; negative when given back
   
   // Dates
   createdAt: string;

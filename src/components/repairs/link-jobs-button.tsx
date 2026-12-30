@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { confirmChange } from '@/components/shared/confirm-change';
 import { useToast } from '@/hooks/use-toast';
 import { linkUnlinkedRepairJobs } from '@/lib/actions/customers';
 import { Link } from 'lucide-react';
@@ -11,6 +12,12 @@ export function LinkJobsButton() {
   const { toast } = useToast();
 
   const handleLinkJobs = async () => {
+    const ok = await confirmChange({
+      title: 'Link jobs to customers?',
+      description: 'Every repair job without a customer is matched to the customer with the same phone number.',
+      action: 'Link jobs',
+    });
+    if (!ok) return;
     setIsLinking(true);
     
     try {

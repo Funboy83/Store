@@ -1,38 +1,26 @@
-import { JobDetailWrapper } from './job-detail-wrapper';
-import { getRepairJobById } from '@/lib/actions/repair-jobs';
-import { notFound } from 'next/navigation';
-import { Button } from '@/components/ui/button';
-import { ArrowLeft } from 'lucide-react';
 import Link from 'next/link';
+import { notFound } from 'next/navigation';
+import { ArrowLeft } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { JobDetailView } from '@/components/repairs/job-detail-view';
+import { getRepairJobById } from '@/lib/actions/repair-jobs';
 
 interface JobDetailPageProps {
-  params: Promise<{
-    id: string;
-  }>;
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ new?: string; pay?: string }>;
 }
 
-export default async function JobDetailPage({ params }: JobDetailPageProps) {
-  const { id } = await params;
+export default async function JobDetailPage({ params, searchParams }: JobDetailPageProps) {
+  const [{ id }, query] = await Promise.all([params, searchParams]);
   const job = await getRepairJobById(id);
-
-  if (!job) {
-    notFound();
-  }
+  if (!job) notFound();
 
   return (
-    <div className="sm:p-6">
-      <div className="mb-6">
-        <Button variant="ghost" asChild>
-          <Link href="/dashboard/jobs">
-            <ArrowLeft className="h-4 w-4 mr-2" />
-            Back to Jobs
-          </Link>
-        </Button>
-      </div>
-      
-      <JobDetailWrapper 
-        initialJob={job}
-      />
+    <div className="space-y-3">
+      <Button variant="ghost" size="sm" asChild>
+        <Link href="/dashboard/jobs"><ArrowLeft className="mr-2 h-4 w-4" />Repair jobs</Link>
+      </Button>
+      <JobDetailView job={job} justCreated={query.new === '1'} openPayment={query.pay === '1'} />
     </div>
   );
 }

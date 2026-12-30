@@ -1,74 +1,35 @@
 'use client';
 
-import { useState, useTransition, useEffect } from 'react';
+import { useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { AlertCircle, Check, ChevronDown, Save, Smartphone, Stethoscope, User, Wrench, type LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Textarea } from '@/components/ui/textarea';
-import { DeviceCondition, RepairJob, Customer, UsedPart, UsedService, Service } from '@/lib/types';
-import { Save, Phone, Mail, Search, Plus, AlertCircle, Wrench, Package, User, Smartphone, Stethoscope, Check, type LucideIcon } from 'lucide-react';
 import { PageHeader } from '@/components/layout/page-header';
-import { cn } from '@/lib/utils';
-import { useRouter } from 'next/navigation';
-import { AddableCombobox } from '@/components/inventory/addable-combobox';
-import { getBrandOptions, addBrandOption } from '@/lib/actions/options';
-import { quickAddCustomer } from '@/lib/actions/customers';
-import { createRepairJob } from '@/lib/actions/repair-jobs';
-import { getWarrantiesForImei } from '@/lib/actions/warranties';
-import { warrantyState, daysLeft } from '@/lib/warranty-utils';
-import { normalizeImei, isValidImeiOrSerial } from '@/lib/imei';
-
-import { 
-  getCustomerSuggestions, 
-  getCustomerByPhone,
-  getRepairCustomerById,
-  formatCustomerForDisplay 
-} from '@/lib/repair-customer-integration';
-import { 
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-  DialogClose,
-} from '@/components/ui/dialog';
+import { MoneyInput } from '@/components/invoices/money-input';
+import { CustomerPicker } from '@/components/shared/party-pickers';
 import { useToast } from '@/hooks/use-toast';
+import { lookupImei } from '@/lib/actions/imei-lookup';
+import { createRepairJob } from '@/lib/actions/repair-jobs';
+import { isValidImeiOrSerial, normalizeImei } from '@/lib/imei';
+import { COMMON_PROBLEMS, guessMake, usualPrice, type PastPrice } from '@/lib/repair-pricing';
+import type { Customer, DeviceCondition, RepairPaymentMethod } from '@/lib/types';
+import { cn, formatMoney } from '@/lib/utils';
+import { daysLeft, warrantyState } from '@/lib/warranty-utils';
+import { PaymentMethodButtons } from './payment-method-buttons';
 
-const deviceConditions: DeviceCondition[] = [
-  'Scratched Screen',
-  'Cracked Screen',
-  'Dented Corner',
-  'Water Damage',
-  'Battery Issues',
-  'Charging Port Damage',
-  'Button Not Working',
-  'Speaker Issues',
-  'Camera Issues',
-  'Other',
+const CONDITIONS: DeviceCondition[] = [
+  'Scratched Screen', 'Cracked Screen', 'Dented Corner', 'Water Damage', 'Battery Issues',
+  'Charging Port Damage', 'Button Not Working', 'Speaker Issues', 'Camera Issues', 'Other',
 ];
-
-const commonProblems = [
-  'Screen replacement',
-  'Battery replacement',
-  'Charging port',
-  'Back glass',
-  'Camera',
-  'Speaker / mic',
-  'Water damage',
-  'No power',
-];
+const PRIORITIES = ['Low', 'Medium', 'High', 'Urgent'] as const;
 
 function StepTitle({ step, icon: Icon, title, done }: { step: number; icon: LucideIcon; title: string; done: boolean }) {
   return (
     <CardTitle className="flex items-center gap-3">
-      <span
-        className={cn(
-          'flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold transition-colors',
-          done ? 'bg-emerald-500 text-white' : 'bg-accent text-accent-foreground'
-        )}
-      >
+      <span className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold transition-colors', done ? 'bg-emerald-500 text-white' : 'bg-accent text-accent-foreground')}>
         {done ? <Check className="h-4 w-4" /> : step}
       </span>
       <Icon className="h-5 w-5 text-muted-foreground" />
@@ -77,705 +38,253 @@ function StepTitle({ step, icon: Icon, title, done }: { step: number; icon: Luci
   );
 }
 
-export function NewJobForm() {
+function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={on}
+      onClick={onClick}
+      className={cn(
+        'inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-sm font-medium transition-all',
+        on ? 'border-primary bg-accent text-accent-foreground ring-2 ring-primary/15' : 'border-input bg-background text-muted-foreground hover:border-primary/40 hover:text-foreground'
+      )}
+    >
+      {on && <Check className="h-3.5 w-3.5" />}
+      {children}
+    </button>
+  );
+}
+
+const toggle = <T,>(list: T[], item: T) => (list.includes(item) ? list.filter(i => i !== item) : [...list, item]);
+
+interface NewJobFormProps {
+  customers: Customer[];
+  models: { make: string; model: string }[];
+  prices: PastPrice[];
+  initialCustomerId?: string;
+}
+
+export function NewJobForm({ customers: savedCustomers, models, prices, initialCustomerId }: NewJobFormProps) {
   const router = useRouter();
   const { toast } = useToast();
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isPending, startTransition] = useTransition();
-  
-  // Dialog state for adding new customer
-  const [isNewCustomerDialogOpen, setIsNewCustomerDialogOpen] = useState(false);
-  const [newCustomerName, setNewCustomerName] = useState('');
-  const [newCustomerPhone, setNewCustomerPhone] = useState('');
-  const [newCustomerEmail, setNewCustomerEmail] = useState('');
-  
-  // Form state
-  const [customerName, setCustomerName] = useState('');
-  const [customerPhone, setCustomerPhone] = useState('');
-  const [customerEmail, setCustomerEmail] = useState('');
-  const [deviceMake, setDeviceMake] = useState('');
-  const [deviceModel, setDeviceModel] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const [added, setAdded] = useState<Customer[]>([]);
+  const customers = useMemo(() => [...added, ...savedCustomers.filter(c => !added.some(a => a.id === c.id))], [added, savedCustomers]);
+  const [customerId, setCustomerId] = useState(initialCustomerId ?? '');
+  const customer = customers.find(c => c.id === customerId);
+
+  const [model, setModel] = useState('');
+  const [typedMake, setTypedMake] = useState<string | null>(null);
   const [imei, setImei] = useState('');
-  const [serialNumber, setSerialNumber] = useState('');
-  const [warrantyNote, setWarrantyNote] = useState<string | null>(null);
+  const [imeiNote, setImeiNote] = useState('');
+  const [passcode, setPasscode] = useState('');
+  const [conditions, setConditions] = useState<DeviceCondition[]>([]);
+  const [priority, setPriority] = useState<(typeof PRIORITIES)[number]>('Medium');
+  const [moreOpen, setMoreOpen] = useState(false);
 
-  // Show whether this phone was sold by the store and is still under warranty
-  const checkWarranty = async (...codes: string[]) => {
-    const valid = [...new Set(codes.map(normalizeImei).filter(isValidImeiOrSerial))];
-    if (valid.length === 0) { setWarrantyNote(null); return; }
-    const warranties = await getWarrantiesForImei(valid);
-    const w = warranties.find(x => x.status === 'active') || warranties[0];
-    if (!w) { setWarrantyNote('No store warranty found for this device.'); return; }
-    const state = warrantyState(w);
-    setWarrantyNote(
-      state === 'Active' || state === 'Expiring soon'
-        ? `Under store warranty until ${w.endDate} (${daysLeft(w.endDate)} days left). Sold to ${w.customerName}${w.invoiceNumber ? ` on ${w.invoiceNumber}` : ''}.`
-        : `Store warranty ${state.toLowerCase()} (ended ${w.endDate}).`
-    );
-  };
-  const [problemDescription, setProblemDescription] = useState('');
-  const [estimatedCost, setEstimatedCost] = useState('');
-  const [selectedConditions, setSelectedConditions] = useState<DeviceCondition[]>([]);
-  const [priority, setPriority] = useState<'Low' | 'Medium' | 'High' | 'Urgent'>('Medium');
+  const [problems, setProblems] = useState<string[]>([]);
+  const [details, setDetails] = useState('');
+  // undefined until someone types a price; until then the usual price is used
+  const [typedPrice, setTypedPrice] = useState<number | undefined>(undefined);
+  const [deposit, setDeposit] = useState(0);
+  const [depositMethod, setDepositMethod] = useState<RepairPaymentMethod>('cash');
 
-  // Parts and Services state
-  const [usedParts, setUsedParts] = useState<UsedPart[]>([]);
-  const [usedServices, setUsedServices] = useState<UsedService[]>([]);
+  const known = models.find(m => m.model.toLowerCase() === model.trim().toLowerCase());
+  const make = typedMake ?? (known?.make || guessMake(model) || '');
+  const usual = useMemo(() => usualPrice(prices, make, model, problems), [prices, make, model, problems]);
+  const price = typedPrice ?? usual?.price;
+  const problemText = [...problems, details.trim()].filter(Boolean).join(', ');
 
-  const [customerSuggestions, setCustomerSuggestions] = useState<Customer[]>([]);
-  const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
-  const [showCustomerSuggestions, setShowCustomerSuggestions] = useState(false);
-
-  const handleConditionChange = (condition: DeviceCondition, checked: boolean) => {
-    if (checked) {
-      setSelectedConditions([...selectedConditions, condition]);
-    } else {
-      setSelectedConditions(selectedConditions.filter(c => c !== condition));
-    }
-  };
-
-
-
-  // Handle IMEI input
-  const handleImeiChange = (newImei: string) => {
-    setImei(newImei);
-  };
-
-
-
-  // Handle customer search with debouncing
-  const handleCustomerSearch = async (name: string) => {
-    setCustomerName(name);
-    
-    // If user is typing a different name, clear the selected customer
-    if (selectedCustomer && name !== selectedCustomer.name) {
-      setSelectedCustomer(null);
-    }
-    
-    // Hide suggestions when field is empty
-    if (name.length === 0) {
-      setShowCustomerSuggestions(false);
-      setCustomerSuggestions([]);
-      return;
-    }
-    
-    if (name.length >= 2) {
-      try {
-        const suggestions = await getCustomerSuggestions(name);
-        setCustomerSuggestions(suggestions);
-        setShowCustomerSuggestions(suggestions.length > 0);
-      } catch (error) {
-        console.error('Error searching customers:', error);
-        setCustomerSuggestions([]);
-        setShowCustomerSuggestions(false);
-      }
-    } else {
-      setCustomerSuggestions([]);
-      setShowCustomerSuggestions(false);
-    }
-  };
-
-  // Handle customer selection from suggestions
-  const handleCustomerSelect = (customer: Customer) => {
-    setSelectedCustomer(customer);
-    setCustomerName(customer.name);
-    setCustomerPhone(customer.phone);
-    setCustomerEmail(customer.email || '');
-    setShowCustomerSuggestions(false);
-    setCustomerSuggestions([]);
-  };
-
-  // "Create New Job" on a customer opens this page with that customer already picked
-  useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get('customerId');
-    if (!id) return;
-    getRepairCustomerById(id).then(customer => customer && handleCustomerSelect(customer));
-  }, []);
-
-  // Handle email changes
-  const handleEmailChange = (email: string) => {
-    setCustomerEmail(email);
-    
-    // If user is changing email and it doesn't match selected customer, clear selection
-    if (selectedCustomer && email !== selectedCustomer.email) {
-      setSelectedCustomer(null);
-    }
-  };
-
-  // Clear customer selection
-  const handleClearCustomer = () => {
-    setSelectedCustomer(null);
-    setCustomerName('');
-    setCustomerPhone('');
-    setCustomerEmail('');
-    setShowCustomerSuggestions(false);
-    setCustomerSuggestions([]);
-  };
-
-
-
-  // Handle phone number changes
-  const handlePhoneChange = async (phone: string) => {
-    setCustomerPhone(phone);
-    
-    // If user is changing phone and it doesn't match selected customer, clear selection
-    if (selectedCustomer && phone !== selectedCustomer.phone) {
-      setSelectedCustomer(null);
-    }
-    
-    // Only auto-lookup if no customer name is entered and phone is complete
-    if (phone.replace(/\D/g, '').length >= 10 && !selectedCustomer && !customerName) {
-      try {
-        const existingCustomer = await getCustomerByPhone(phone);
-        if (existingCustomer) {
-          setSelectedCustomer(existingCustomer);
-          setCustomerName(existingCustomer.name);
-          setCustomerEmail(existingCustomer.email || '');
-        }
-      } catch (error) {
-        console.error('Error looking up customer by phone:', error);
-      }
-    }
-  };
-
-  // Handle opening new customer dialog
-  const handleAddNewCustomer = () => {
-    setNewCustomerName(customerName);
-    setNewCustomerPhone(customerPhone);
-    setNewCustomerEmail(customerEmail);
-    setIsNewCustomerDialogOpen(true);
-  };
-
-  // Handle creating new customer
-  const handleCreateNewCustomer = () => {
-    if (!newCustomerName || !newCustomerPhone) {
-      toast({
-        title: 'Error',
-        description: 'Name and phone number are required.',
-        variant: 'destructive',
-      });
-      return;
-    }
-
-    startTransition(async () => {
-      try {
-        const result = await quickAddCustomer({
-          name: newCustomerName,
-          phone: newCustomerPhone,
-          email: newCustomerEmail,
-        });
-
-        if (result.success) {
-          const newCustomer = result.customer;
-
-          setSelectedCustomer(newCustomer);
-          setCustomerName(newCustomer.name);
-          setCustomerPhone(newCustomer.phone);
-          setCustomerEmail(newCustomer.email || '');
-          setIsNewCustomerDialogOpen(false);
-          setNewCustomerName('');
-          setNewCustomerPhone('');
-          setNewCustomerEmail('');
-          setShowCustomerSuggestions(false);
-
-          toast({
-            title: 'Customer Created',
-            description: 'New customer added to database successfully.',
-          });
-        } else {
-          toast({
-            title: 'Customer not added',
-            description: result.error,
-            variant: 'destructive',
-          });
-        }
-      } catch (error) {
-        console.error('Error creating customer:', error);
-        toast({
-          title: 'Error',
-          description: 'Failed to create customer. Please try again.',
-          variant: 'destructive',
-        });
-      }
-    });
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    
-    // Check for validation errors
-    const validationErrors = getValidationErrors();
-    if (validationErrors.length > 0) {
-      toast({
-        title: 'Missing Required Fields',
-        description: `Please complete: ${validationErrors.join(', ')}`,
-        variant: 'destructive',
-      });
-      return;
-    }
-
-    setIsSubmitting(true);
-
+  const checkImei = async () => {
+    const code = normalizeImei(imei);
+    if (!isValidImeiOrSerial(code)) return setImeiNote('');
     try {
-      // Create the repair job
-      const result = await createRepairJob({
-        customerName,
-        customerPhone,
-        customerEmail,
-        deviceMake,
-        deviceModel,
-        imei,
-        serialNumber,
-        problemDescription,
-        estimatedCost: parseFloat(estimatedCost),
-        deviceConditions: selectedConditions,
-        priority,
-      });
-
-      if (result.success) {
-        toast({
-          title: 'Success',
-          description: `Repair job ${result.jobId} created successfully!`,
-        });
-
-        // Navigate back to repairs dashboard
-        router.push('/dashboard/repairs');
-      } else {
-        toast({
-          title: 'Error',
-          description: result.error || 'Failed to create repair job.',
-          variant: 'destructive',
-        });
+      const found = await lookupImei(code);
+      const unit = found?.units[0];
+      if (unit?.model) {
+        setModel(current => current || unit.model);
+        setTypedMake(current => current ?? unit.brand ?? null);
       }
-    } catch (error) {
-      console.error('Error creating job:', error);
-      toast({
-        title: 'Error',
-        description: 'Failed to create repair job. Please try again.',
-        variant: 'destructive',
-      });
-    } finally {
-      setIsSubmitting(false);
+      const w = found?.warranties.find(x => x.status === 'active') || found?.warranties[0];
+      const state = w && warrantyState(w);
+      const repairs = found?.events.filter(e => e.kind === 'Repair').length ?? 0;
+      setImeiNote(
+        [
+          w && (state === 'Active' || state === 'Expiring soon')
+            ? `Under store warranty until ${w.endDate} (${daysLeft(w.endDate)} days left), sold to ${w.customerName}.`
+            : w ? `Store warranty ended ${w.endDate}.` : unit ? 'Sold or stocked by the store, no warranty.' : 'Not a phone from this store.',
+          repairs > 0 && `Repaired here ${repairs} time${repairs > 1 ? 's' : ''} before.`,
+        ].filter(Boolean).join(' ')
+      );
+    } catch {
+      setImeiNote('Could not check this IMEI.');
     }
   };
 
-  const isFormValid = () => {
-    return customerName.trim() && 
-           customerPhone.trim() && 
-           deviceMake.trim() && 
-           deviceModel.trim() && 
-           problemDescription.trim() && 
-           estimatedCost && 
-           !isNaN(parseFloat(estimatedCost));
-  };
+  const missing = [
+    !customer && 'Customer',
+    !model.trim() && 'Model',
+    !make.trim() && 'Make',
+    !problemText && 'Problem',
+    price === undefined && 'Price',
+    price !== undefined && deposit > price && 'Deposit is more than the price',
+  ].filter((m): m is string => !!m);
 
-  const getValidationErrors = () => {
-    const errors = [];
-    
-    if (!customerName.trim()) errors.push('Customer Name');
-    if (!customerPhone.trim()) errors.push('Phone Number');
-    if (!deviceMake.trim()) errors.push('Device Make');
-    if (!deviceModel.trim()) errors.push('Device Model');
-    if (!problemDescription.trim()) errors.push('Problem Description');
-    if (!estimatedCost) errors.push('Estimated Cost');
-    else if (isNaN(parseFloat(estimatedCost))) errors.push('Valid Estimated Cost (numbers only)');
-    return errors;
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    // The "new customer" pop-up has its own form, and React passes its submit up to this one
+    if (e.target !== e.currentTarget) return;
+    if (missing.length > 0 || !customer || price === undefined) {
+      toast({ title: 'Not finished yet', description: `Still needed: ${missing.join(', ')}`, variant: 'destructive' });
+      return;
+    }
+    setSaving(true);
+    try {
+      const result = await createRepairJob({
+        customerId: customer.id,
+        customerName: customer.name,
+        customerPhone: customer.phone || '',
+        deviceMake: make.trim(),
+        deviceModel: model.trim(),
+        imei: normalizeImei(imei),
+        passcode: passcode.trim(),
+        problems,
+        problemDescription: problemText,
+        estimatedCost: price,
+        deviceConditions: conditions,
+        priority,
+        deposit: deposit > 0 ? { amount: deposit, method: depositMethod } : undefined,
+      });
+      if (!result.success) throw new Error(result.error);
+      router.push(`/dashboard/jobs/${result.id}?new=1`);
+    } catch (error) {
+      toast({ title: 'Job not created', description: error instanceof Error ? error.message : undefined, variant: 'destructive' });
+      setSaving(false);
+    }
   };
 
   return (
-    <div className="max-w-4xl mx-auto space-y-6">
-      <PageHeader
-        icon={Wrench}
-        title="New Repair Job"
-        description="Three quick steps: who, which device, what's wrong."
-      />
+    <div className="mx-auto max-w-3xl space-y-5">
+      <PageHeader icon={Wrench} title="New Repair Job" description="Who, which phone, what's wrong." />
 
-      <form onSubmit={handleSubmit} className="space-y-5">
-        {/* Customer Information */}
+      <form
+        onSubmit={submit}
+        // Scanners press Enter after the code; that must not create the job
+        onKeyDown={e => { if (e.key === 'Enter' && e.target instanceof HTMLInputElement && e.currentTarget.contains(e.target)) e.preventDefault(); }}
+        className="space-y-4"
+      >
         <Card>
-          <CardHeader>
-            <StepTitle step={1} icon={User} title="Customer" done={!!(customerName.trim() && customerPhone.trim())} />
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid md:grid-cols-2 gap-4">
-              <div className="space-y-2 relative">
-                <Label htmlFor="customerName">Customer Name *</Label>
-                <div className="relative">
-                  <Input
-                    id="customerName"
-                    value={customerName}
-                    onChange={(e) => handleCustomerSearch(e.target.value)}
-                    placeholder="Search existing customer or enter new name"
-                    required
-                  />
-                  <Search className="absolute right-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                </div>
-                
-                {/* Customer Suggestions Dropdown */}
-                {showCustomerSuggestions && (
-                  <div className="absolute z-10 w-full mt-1 bg-white border border-gray-300 rounded-md shadow-lg">
-                    {customerSuggestions.map((customer) => (
-                      <div
-                        key={customer.id}
-                        className="px-4 py-2 hover:bg-gray-100 cursor-pointer border-b last:border-b-0"
-                        onClick={() => handleCustomerSelect(customer)}
+          <CardHeader><StepTitle step={1} icon={User} title="Customer" done={!!customer} /></CardHeader>
+          <CardContent>
+            <CustomerPicker
+              id="customer"
+              customers={customers}
+              value={customerId}
+              onChange={setCustomerId}
+              onCreated={c => setAdded(list => [c, ...list])}
+              renderSelected={item => <span>{item.name}{item.phone && <span className="ml-2 text-muted-foreground">{item.phone}</span>}</span>}
+            />
+            {customer && !customer.phone && <p className="mt-2 text-sm text-amber-700">No phone number, so you won&apos;t be able to text when it&apos;s ready.</p>}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader><StepTitle step={2} icon={Smartphone} title="Phone" done={!!(model.trim() && make.trim())} /></CardHeader>
+          <CardContent className="grid gap-4 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="deviceModel">Model</Label>
+              <Input id="deviceModel" list="repair-models" autoComplete="off" value={model} onChange={e => setModel(e.target.value)} placeholder="iPhone 15 Pro" />
+              <datalist id="repair-models">{models.map(m => <option key={m.model} value={m.model}>{m.make}</option>)}</datalist>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="deviceMake">Make</Label>
+              <Input id="deviceMake" autoComplete="off" value={make} onChange={e => setTypedMake(e.target.value)} placeholder="Fills in from the model" />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="passcode">Passcode <span className="font-normal text-muted-foreground">(optional)</span></Label>
+              <Input id="passcode" autoComplete="off" value={passcode} onChange={e => setPasscode(e.target.value)} placeholder="To test the phone" />
+              <p className="text-xs text-muted-foreground">Erased when the job is paid or cancelled.</p>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="imei">IMEI or serial <span className="font-normal text-muted-foreground">(optional, scan or type)</span></Label>
+              <Input id="imei" autoComplete="off" value={imei} onChange={e => setImei(e.target.value)} onBlur={checkImei} onKeyDown={e => e.key === 'Enter' && checkImei()} />
+              {imeiNote && <p className="text-xs text-muted-foreground">{imeiNote}</p>}
+            </div>
+
+            <div className="sm:col-span-2">
+              <button type="button" aria-expanded={moreOpen} onClick={() => setMoreOpen(o => !o)} className="inline-flex items-center gap-1 text-sm font-medium text-primary">
+                <ChevronDown className={cn('h-4 w-4 transition-transform', moreOpen && 'rotate-180')} />
+                Condition and priority{conditions.length > 0 && ` (${conditions.length})`}
+              </button>
+              {moreOpen && (
+                <div className="mt-3 space-y-4">
+                  <div className="flex flex-wrap gap-2">
+                    {CONDITIONS.map(c => <Chip key={c} on={conditions.includes(c)} onClick={() => setConditions(list => toggle(list, c))}>{c}</Chip>)}
+                  </div>
+                  <div role="radiogroup" aria-label="Priority" className="grid max-w-md grid-cols-4 gap-1 rounded-xl border bg-muted/60 p-1">
+                    {PRIORITIES.map(level => (
+                      <button
+                        key={level}
+                        type="button"
+                        role="radio"
+                        aria-checked={priority === level}
+                        onClick={() => setPriority(level)}
+                        className={cn('rounded-lg py-1.5 text-sm font-medium', priority === level ? 'bg-background text-foreground shadow-soft' : 'text-muted-foreground')}
                       >
-                        <div className="font-medium">{customer.name}</div>
-                        <div className="text-sm text-gray-500">{customer.phone}</div>
-                        {customer.email && (
-                          <div className="text-sm text-gray-400">{customer.email}</div>
-                        )}
-                      </div>
+                        {level}
+                      </button>
                     ))}
-                    <div
-                      className="px-4 py-2 hover:bg-blue-50 cursor-pointer border-t bg-blue-25 text-blue-600 flex items-center space-x-2"
-                      onClick={handleAddNewCustomer}
-                    >
-                      <Plus className="h-4 w-4" />
-                      <span className="font-medium">Add New Customer...</span>
-                    </div>
                   </div>
-                )}
-                
-                {/* Add New Customer Button when no suggestions */}
-                {!showCustomerSuggestions && customerName && customerName.length >= 2 && !selectedCustomer && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={handleAddNewCustomer}
-                    className="w-full mt-2"
-                  >
-                    <Plus className="h-4 w-4 mr-2" />
-                    Add "{customerName}" as New Customer
-                  </Button>
-                )}
-                
-                {/* Quick Add New Customer Button */}
-                {!customerName && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setNewCustomerName('');
-                      setNewCustomerPhone('');
-                      setNewCustomerEmail('');
-                      setIsNewCustomerDialogOpen(true);
-                    }}
-                    className="text-blue-600 hover:text-blue-700 hover:bg-blue-50 p-2"
-                  >
-                    <Plus className="h-4 w-4 mr-2" />
-                    Add New Customer
-                  </Button>
-                )}
-                
-                {selectedCustomer && (
-                  <div className="flex items-center justify-between">
-                    <div className="text-sm text-green-600 flex items-center space-x-1">
-                      <span>✓</span>
-                      <span>Existing customer selected</span>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={handleClearCustomer}
-                      className="text-red-600 hover:text-red-700 hover:bg-red-50"
-                    >
-                      Clear
-                    </Button>
-                  </div>
-                )}
-              </div>
-              
-              <div className="space-y-2">
-                <Label htmlFor="customerPhone">Phone Number *</Label>
-                <Input
-                  id="customerPhone"
-                  type="tel"
-                  value={customerPhone}
-                  onChange={(e) => handlePhoneChange(e.target.value)}
-                  placeholder="(555) 123-4567"
-                  required
-                />
-                {selectedCustomer && (
-                  <div className="text-sm text-blue-600">
-                    Customer found in database
-                  </div>
-                )}
-              </div>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="customerEmail">Email Address (Optional)</Label>
-              <Input
-                id="customerEmail"
-                type="email"
-                value={customerEmail}
-                onChange={(e) => handleEmailChange(e.target.value)}
-                placeholder="john@email.com"
-              />
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Device Information */}
-        <Card>
-          <CardHeader>
-            <StepTitle step={2} icon={Smartphone} title="Device" done={!!(deviceMake.trim() && deviceModel.trim())} />
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid md:grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <AddableCombobox
-                  formControlName="deviceMake"
-                  label="Device Make"
-                  fetchOptions={getBrandOptions}
-                  addOption={addBrandOption}
-                  onChange={(value) => setDeviceMake(value)}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="deviceModel">Device Model *</Label>
-                <Input
-                  id="deviceModel"
-                  value={deviceModel}
-                  onChange={(e) => setDeviceModel(e.target.value)}
-                  placeholder="Enter device model (e.g., iPhone 15 Pro, Galaxy S24 Ultra)"
-                  required
-                />
-              </div>
-            </div>
-            
-            <div className="grid md:grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="imei">IMEI (Optional)</Label>
-                <Input
-                  id="imei"
-                  value={imei}
-                  onChange={(e) => handleImeiChange(e.target.value)}
-                  onBlur={() => checkWarranty(imei, serialNumber)}
-                  placeholder="123456789012345 (Optional)"
-                />
-                {warrantyNote && <p className="text-sm text-muted-foreground">{warrantyNote}</p>}
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="serialNumber">Serial Number (Optional)</Label>
-                <Input
-                  id="serialNumber"
-                  value={serialNumber}
-                  onChange={(e) => setSerialNumber(e.target.value)}
-                  onBlur={() => checkWarranty(imei, serialNumber)}
-                  placeholder="ABCD123456"
-                />
-              </div>
-            </div>
-
-            {/* Device Conditions */}
-            <div className="space-y-3">
-              <Label>Device condition <span className="font-normal text-muted-foreground">(tap all that apply)</span></Label>
-              <div className="flex flex-wrap gap-2">
-                {deviceConditions.map((condition) => {
-                  const checked = selectedConditions.includes(condition);
-                  return (
-                    <button
-                      key={condition}
-                      type="button"
-                      role="checkbox"
-                      aria-checked={checked}
-                      onClick={() => handleConditionChange(condition, !checked)}
-                      className={cn(
-                        'inline-flex items-center gap-1.5 rounded-full border px-3.5 py-2 text-sm font-medium transition-all',
-                        checked
-                          ? 'border-primary bg-accent text-accent-foreground ring-2 ring-primary/15'
-                          : 'border-input bg-background text-muted-foreground hover:border-primary/40 hover:text-foreground'
-                      )}
-                    >
-                      {checked && <Check className="h-3.5 w-3.5" />}
-                      {condition}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Problem Description & Cost */}
-        <Card>
-          <CardHeader>
-            <StepTitle step={3} icon={Stethoscope} title="Problem & price" done={!!(problemDescription.trim() && estimatedCost && !isNaN(parseFloat(estimatedCost)))} />
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="problemDescription">Problem Description *</Label>
-              <div className="flex flex-wrap gap-2 pb-1">
-                {commonProblems.map((p) => (
-                  <button
-                    key={p}
-                    type="button"
-                    onClick={() =>
-                      setProblemDescription((prev) =>
-                        prev.toLowerCase().includes(p.toLowerCase()) ? prev : prev.trim() ? `${prev.trim()}, ${p}` : p
-                      )
-                    }
-                    className="inline-flex items-center gap-1 rounded-full border border-dashed border-input px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:border-primary/50 hover:bg-accent hover:text-accent-foreground"
-                  >
-                    <Plus className="h-3 w-3" />
-                    {p}
-                  </button>
-                ))}
-              </div>
-              <Textarea
-                id="problemDescription"
-                value={problemDescription}
-                onChange={(e) => setProblemDescription(e.target.value)}
-                placeholder="Describe the issue with the device in detail..."
-                rows={4}
-                required
-              />
-            </div>
-            
-            <div className="grid md:grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="estimatedCost">Estimated Cost *</Label>
-                <div className="relative">
-                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-sm text-muted-foreground">$</span>
-                <Input
-                  className="pl-7 text-base font-semibold"
-                  id="estimatedCost"
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  value={estimatedCost}
-                  onChange={(e) => setEstimatedCost(e.target.value)}
-                  placeholder="150.00"
-                  required
-                />
                 </div>
-              </div>
-              <div className="space-y-2">
-                <Label>Priority</Label>
-                <div className="grid grid-cols-4 gap-1 rounded-xl border bg-muted/60 p-1">
-                  {(['Low', 'Medium', 'High', 'Urgent'] as const).map((level) => (
-                    <button
-                      key={level}
-                      type="button"
-                      onClick={() => setPriority(level)}
-                      className={cn(
-                        'rounded-lg py-1.5 text-sm font-medium transition-all',
-                        priority === level
-                          ? level === 'Urgent'
-                            ? 'bg-rose-600 text-white shadow-soft'
-                            : level === 'High'
-                              ? 'bg-amber-500 text-white shadow-soft'
-                              : 'bg-background text-foreground shadow-soft'
-                          : 'text-muted-foreground hover:text-foreground'
-                      )}
-                    >
-                      {level}
-                    </button>
-                  ))}
-                </div>
-              </div>
+              )}
             </div>
           </CardContent>
         </Card>
 
-        {/* Sticky action bar: always visible, shows what is still missing */}
+        <Card>
+          <CardHeader><StepTitle step={3} icon={Stethoscope} title="Problem and price" done={!!problemText && price !== undefined} /></CardHeader>
+          <CardContent className="space-y-4">
+            <div className="flex flex-wrap gap-2">
+              {COMMON_PROBLEMS.map(p => <Chip key={p} on={problems.includes(p)} onClick={() => setProblems(list => toggle(list, p))}>{p}</Chip>)}
+            </div>
+            <Input aria-label="Other problem or details" value={details} onChange={e => setDetails(e.target.value)} placeholder="Something else, or more details" />
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="price">Price</Label>
+                <MoneyInput id="price" label="Price" value={price} onChange={setTypedPrice} className="h-12 text-lg font-semibold" />
+                {usual && (typedPrice === undefined || typedPrice === usual.price) && <p className="text-xs text-muted-foreground">{usual.note}</p>}
+                {usual && typedPrice !== undefined && typedPrice !== usual.price && (
+                  <button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => setTypedPrice(undefined)}>Use your usual {formatMoney(usual.price)}</button>
+                )}
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="deposit">Deposit <span className="font-normal text-muted-foreground">(optional)</span></Label>
+                <MoneyInput id="deposit" label="Deposit" value={deposit || undefined} onChange={setDeposit} className="h-12 text-lg" />
+              </div>
+            </div>
+            {deposit > 0 && (
+              <div className="space-y-1.5">
+                <Label>Deposit paid by</Label>
+                <PaymentMethodButtons value={depositMethod} onChange={setDepositMethod} />
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
         <div className="sticky bottom-20 z-20 flex flex-col gap-3 rounded-2xl border bg-background/95 p-3 shadow-lift backdrop-blur sm:flex-row sm:items-center md:bottom-4">
           <div className="min-w-0 flex-1 px-1 text-sm">
-            {isFormValid() ? (
-              <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700">
-                <Check className="h-4 w-4" /> Ready to create
-              </span>
+            {missing.length === 0 ? (
+              <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700"><Check className="h-4 w-4" /> Ready to create</span>
             ) : (
-              <span className="flex items-start gap-1.5 text-amber-700">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>Still needed: {getValidationErrors().join(', ')}</span>
-              </span>
+              <span className="flex items-start gap-1.5 text-amber-700"><AlertCircle className="mt-0.5 h-4 w-4 shrink-0" /><span>Still needed: {missing.join(', ')}</span></span>
             )}
           </div>
-          <div className="flex items-center justify-end gap-2">
-          <Button 
-            type="button" 
-            variant="ghost"
-            onClick={() => router.back()}
-            disabled={isSubmitting}
-          >
-            Cancel
-          </Button>
-          <Button 
-            type="submit" 
-            disabled={isSubmitting}
-            size="lg"
-            className="h-11"
-          >
-            <Save className="h-4 w-4 mr-2" />
-            {isSubmitting ? 'Creating Job...' : 'Create Job'}
-          </Button>
-          </div>
+          <Button type="submit" size="lg" className="h-11" disabled={saving}><Save className="mr-2 h-4 w-4" />{saving ? 'Creating...' : 'Create job'}</Button>
         </div>
       </form>
-
-      {/* New Customer Dialog */}
-      <Dialog open={isNewCustomerDialogOpen} onOpenChange={setIsNewCustomerDialogOpen}>
-        <DialogContent confirmClose="typing">
-          <DialogHeader>
-            <DialogTitle>Add New Customer</DialogTitle>
-            <DialogDescription>
-              Enter the details for the new customer to add them to your database.
-            </DialogDescription>
-          </DialogHeader>
-          <div className="grid gap-4 py-4">
-            <div className="grid grid-cols-4 items-center gap-4">
-              <Label htmlFor="new-customer-name" className="text-right">
-                Name *
-              </Label>
-              <Input
-                id="new-customer-name"
-                value={newCustomerName}
-                onChange={(e) => setNewCustomerName(e.target.value)}
-                className="col-span-3"
-                placeholder="Customer name"
-              />
-            </div>
-            <div className="grid grid-cols-4 items-center gap-4">
-              <Label htmlFor="new-customer-phone" className="text-right">
-                Phone *
-              </Label>
-              <Input
-                id="new-customer-phone"
-                value={newCustomerPhone}
-                onChange={(e) => setNewCustomerPhone(e.target.value)}
-                className="col-span-3"
-                placeholder="Phone number"
-              />
-            </div>
-            <div className="grid grid-cols-4 items-center gap-4">
-              <Label htmlFor="new-customer-email" className="text-right">
-                Email
-              </Label>
-              <Input
-                id="new-customer-email"
-                type="email"
-                value={newCustomerEmail}
-                onChange={(e) => setNewCustomerEmail(e.target.value)}
-                className="col-span-3"
-                placeholder="Email address (optional)"
-              />
-            </div>
-          </div>
-          <DialogFooter>
-            <DialogClose asChild>
-              <Button variant="ghost">Cancel</Button>
-            </DialogClose>
-            <Button onClick={handleCreateNewCustomer} disabled={isPending}>
-              {isPending ? 'Adding...' : 'Add Customer'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }
